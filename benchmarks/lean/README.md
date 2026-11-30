@@ -11,6 +11,7 @@ scores and gzip-compressed JSONL evidence, including models and proof transcript
 | Actions run | Entries per phase | Verification proofs | Refutations | Model |
 |---|---:|---:|---:|---|
 | [46415804150](https://github.com/microsoft/neuro-formal-verification/actions/runs/46415804150) | 206 | 7 | 1 | gpt-5.6-sol |
+| [46524198114](https://github.com/microsoft/neuro-formal-verification/actions/runs/46524198114) (continued sweep) | 206 | pending | 87 | gpt-5.6-sol |
 
 Verification and refutation are independent sweeps, not a combined classifier.
 Scores use the entire selected denominator, including abstentions. Results are
@@ -60,6 +61,11 @@ It contains 69 verification proofs (two label disagreements) and 86 refutations
 Recovery preserves these records byte-for-byte, evaluates only missing entries,
 reduces concurrency to 16/8 and raises the response timeout to 1200 seconds.
 The recovery configuration records both revisions and both budget sets.
+
+The continued refutation phase is complete: 206/206 evaluated, with 87 NFV
+refutations, 119 abstentions and 79/87 decisive results agreeing with labels.
+It refutes 79/103 mutant-labelled entries (76.7%); the same eight
+reference-label disagreements remain. Verification is still running.
 
 ### Interpreting label disagreements
 

@@ -1,0 +1,15 @@
+{
+  "run_url": "https://github.com/microsoft/neuro-formal-verification/actions/runs/46524198114",
+  "revision": "cab2138bb890e44745a99fa035733f99dcf51664",
+  "scope": "Continued sweep: refutation completed successfully; verification still running. Cached records remain unchanged; new records use the recovery configuration. This is not an independent fresh run.",
+  "resumes_run": 46510387590,
+  "files": {
+    "standard-refute/results.jsonl.gz": {
+      "uncompressed_sha256": "caf8057a679e3e9b2f39e593e43c39dace0a9eadb5cb46a77ef219267a28bcd1",
+      "compressed_sha256": "6de4f878374391d1ebf18dee4806bfecb06419ec389606d2cc01cf73db91ad94",
+      "retained_entries": 190,
+      "new_entries": 16,
+      "retained_prefix_sha256": "445a52140ba2dee090e3919b7c3a64e7187850ee50511225ac3ab71889f0f606"
+    }
+  }
+}
