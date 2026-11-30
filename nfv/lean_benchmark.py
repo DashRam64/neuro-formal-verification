@@ -10,8 +10,23 @@ import json
 from pathlib import Path
 import random
 import re
+import subprocess
+import sys
 
 from nfv.metrics import ABSTAIN, CORRECT, INCORRECT, compute, render
+
+PROFILES = {
+    "standard": {
+        "attempts": 1, "max_syntax_rounds": 3, "max_proof_rounds": 5,
+        "verify_budget": 60, "verify_timeout": 120, "llm_timeout": 600,
+        "concurrency": 4,
+    },
+    "extended": {
+        "attempts": 2, "max_syntax_rounds": 6, "max_proof_rounds": 12,
+        "verify_budget": 300, "verify_timeout": 120, "llm_timeout": 600,
+        "concurrency": 4,
+    },
+}
 
 
 def _write_json(path: Path, value: dict) -> None:
@@ -19,11 +34,13 @@ def _write_json(path: Path, value: dict) -> None:
 
 
 def prepare(dataset: Path, out: Path, *, entries: int, phase: str,
-            model: str, revision: str) -> dict:
-    if entries not in (5, 206) or phase not in ("unbounded", "refute"):
-        raise ValueError("choose 5 or 206 entries and unbounded or refute")
+            model: str, revision: str, profile: str = "standard") -> dict:
+    if entries not in (5, 10, 206) or phase not in ("unbounded", "refute"):
+        raise ValueError("choose 5, 10 or 206 entries and unbounded or refute")
     if not model.strip() or not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("a model and immutable 40-hex NFV revision are required")
+    if profile not in PROFILES:
+        raise ValueError("unknown Lean budget profile")
     data = dataset.read_bytes()
     cases = json.loads(data)["entries"]
     if len(cases) != 206:
@@ -35,17 +52,49 @@ def prepare(dataset: Path, out: Path, *, entries: int, phase: str,
     selected = (random.Random(0).sample(
         sorted(cases, key=lambda entry: entry["entry_id"]), 5)
         if entries == 5 else cases)
+    if entries == 10:
+        pairs = {}
+        for case in cases:
+            pairs.setdefault(case["task_id"], []).append(case)
+        if any(len(pair) != 2 or {e["label"] for e in pair} != {CORRECT, INCORRECT}
+               for pair in pairs.values()):
+            raise ValueError("paired pilot requires complete reference/mutant pairs")
+        selected = [
+            case for task in random.Random(0).sample(sorted(pairs), 5)
+            for case in sorted(pairs[task], key=lambda entry: entry["entry_id"])
+        ]
     inputs = (json.dumps({"entries": selected}, indent=2) + "\n").encode("utf-8")
     config = {
         "backend": "lean", "phase": phase, "model": model, "revision": revision,
         "dataset_sha256": hashlib.sha256(data).hexdigest(),
         "inputs_sha256": hashlib.sha256(inputs).hexdigest(),
         "total": len(selected),
+        "profile": profile, "budgets": dict(PROFILES[profile]),
     }
     out.mkdir(parents=True, exist_ok=True)
     (out / "inputs.json").write_bytes(inputs)
     _write_json(out / "config.json", config)
     return config
+
+
+def evaluate(out: Path) -> int:
+    config = json.loads((out / "config.json").read_text(encoding="utf-8"))
+    inputs = out / "inputs.json"
+    if hashlib.sha256(inputs.read_bytes()).hexdigest() != config["inputs_sha256"]:
+        raise ValueError("prepared inputs changed before evaluation")
+    if config["backend"] != "lean" or config["phase"] not in ("unbounded", "refute"):
+        raise ValueError("invalid Lean benchmark configuration")
+    command = [
+        sys.executable, "-m", "nfv.run", "--backend", "lean",
+        "--phase", config["phase"], "--model", config["model"],
+        "--data", str(inputs), "--out", str(out / "results.jsonl"), "--no-log",
+    ]
+    for key in PROFILES["standard"]:
+        value = config["budgets"][key]
+        if not isinstance(value, int) or value <= 0:
+            raise ValueError(f"invalid Lean benchmark budget: {key}")
+        command.extend(["--" + key.replace("_", "-"), str(value)])
+    return subprocess.run(command, check=False).returncode
 
 
 def summarize(out: Path, *, succeeded: bool) -> dict:
@@ -121,18 +170,23 @@ def main() -> int:
     prep = commands.add_parser("prepare")
     prep.add_argument("--dataset", type=Path, required=True)
     prep.add_argument("--out", type=Path, required=True)
-    prep.add_argument("--entries", type=int, choices=(5, 206), required=True)
+    prep.add_argument("--entries", type=int, choices=(5, 10, 206), required=True)
     prep.add_argument("--phase", choices=("unbounded", "refute"), required=True)
     prep.add_argument("--model", required=True)
     prep.add_argument("--revision", required=True)
+    prep.add_argument("--profile", choices=PROFILES, default="standard")
+    run = commands.add_parser("evaluate")
+    run.add_argument("--out", type=Path, required=True)
     score = commands.add_parser("summarize")
     score.add_argument("--out", type=Path, required=True)
     score.add_argument("--succeeded", choices=("true", "false"), required=True)
     args = parser.parse_args()
     if args.command == "prepare":
         prepare(args.dataset, args.out, entries=args.entries, phase=args.phase,
-                model=args.model, revision=args.revision)
+                model=args.model, revision=args.revision, profile=args.profile)
         return 0
+    if args.command == "evaluate":
+        return evaluate(args.out)
     result = summarize(args.out, succeeded=args.succeeded == "true")
     return 0 if result["completed"] else 1
 

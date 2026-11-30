@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import textwrap
 
 from nfv.agent.invariant_agent import ProofResult
 from nfv.agent.translate import extract_code
@@ -20,6 +21,13 @@ Produce only the indented tactic body for the supplied theorem, in a ```lean
 block. Do not repeat the model, theorem header, or `by`.
 Use bundled Std tactics such as simp, omega, induction, constructor, intro,
 exact, apply, obtain, cases, and decide. No Mathlib.
+Unfold nfv_goal before reasoning about its quantifiers. Unfold the relevant
+entry and helper definitions explicitly; simp does not unfold arbitrary defs.
+For recursive functions, prove a generalized loop invariant using induction
+and local `have name : ... := by ...` subproofs inside the tactic body.
+For a refutation, specialize the universally quantified property at concrete
+inputs, then reduce those computations with `simp [definitions]` or `decide`.
+Use `decide` only on closed decidable propositions, not on unbounded forall.
 Never use sorry, admit, axioms, native_decide, run_tac, run_elab, commands,
 macros, elaborators, attributes, options, or external code.
 A failed proof is inconclusive, not evidence of a source bug. Do not weaken
@@ -31,7 +39,8 @@ its documented input-domain conditions.
 
 def install_proof(model: str, tactics: str, *, refutation: bool = False) -> str:
     """Only the tactic body is agent-authored; the model and goal are trusted."""
-    if not tactics.strip():
+    tactics = textwrap.dedent(tactics).strip()
+    if not lean._code(tactics).strip():
         raise ValueError("empty Lean proof")
     if re.search(r"\b(?:def|theorem|lemma|example|import)\b", lean._code(tactics)):
         raise ValueError("proof response must contain tactics only")
@@ -39,7 +48,7 @@ def install_proof(model: str, tactics: str, *, refutation: bool = False) -> str:
     if issues:
         raise ValueError("; ".join(issues))
     goal = f"Not {lean.GOAL}" if refutation else lean.GOAL
-    body = "\n".join("  " + line for line in tactics.strip().splitlines())
+    body = textwrap.indent(tactics, "  ")
     return model.rstrip() + f"\n\ntheorem {lean.PROOF} : {goal} := by\n{body}\n"
 
 
@@ -64,6 +73,9 @@ async def prove(
         frozen_model, "simp [nfv_goal]\n  <;> omega", refutation=refutation)
     diagnostics = ""
     for round_i in range(max_rounds + 1):
+        remaining = verify_budget_s - spent
+        if remaining <= 0:
+            break
         if round_i:
             response = await chat.ask(
                 SYSTEM,
@@ -75,7 +87,7 @@ async def prove(
             )
             transcript.append({"round": round_i, "response": response.text,
                                "elapsed_s": response.elapsed_s})
-            tactics = extract_code(response.text)
+            tactics = extract_code(response.text, dedent=True)
             try:
                 if tactics is None:
                     raise ValueError("no Lean tactic block")
@@ -85,9 +97,6 @@ async def prove(
                 diagnostics = str(exc)
                 rejected.append(f"round {round_i}: {exc}")
                 continue
-        remaining = verify_budget_s - spent
-        if remaining <= 0:
-            break
         result = await asyncio.to_thread(
             lean.run_lean, current, timeout=min(verify_timeout, remaining))
         spent += result.duration_s

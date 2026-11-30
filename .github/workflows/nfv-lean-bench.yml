@@ -7,15 +7,20 @@ on:
   workflow_dispatch:
     inputs:
       entries:
-        description: Entries per phase (5 is a deterministic pilot)
+        description: Entries per phase (10 selects five reference/mutant pairs)
         type: choice
-        options: ["206", "5"]
+        options: ["206", "10", "5"]
         default: "206"
       phase:
         description: Both runs two independent sweeps, not a combined classifier
         type: choice
         options: ["both", "unbounded", "refute"]
         default: "both"
+      profile:
+        description: Proof-search budgets (extended spends more inference credits)
+        type: choice
+        options: ["standard", "extended"]
+        default: "standard"
 
 permissions:
   contents: read
@@ -37,6 +42,7 @@ jobs:
       NFV_MODEL: ${{ vars.NFV_MODEL }}
       NFV_PHASE: ${{ matrix.phase }}
       NFV_ENTRIES: ${{ inputs.entries }}
+      NFV_PROFILE: ${{ inputs.profile }}
     steps:
       - name: Require explicit manual inputs and personal billing
         env:
@@ -46,7 +52,7 @@ jobs:
           test "$HAS_INFERENCE_TOKEN" = true || { echo "::error::COPILOT_GITHUB_TOKEN is required; no organization-billing fallback"; exit 1; }
           test -n "$NFV_MODEL" || { echo "::error::Configure NFV_MODEL"; exit 1; }
           case "$NFV_PHASE" in unbounded|refute) ;; *) echo "::error::Invalid phase"; exit 1 ;; esac
-          case "$NFV_ENTRIES" in 5|206) ;; *) echo "::error::Invalid entry count"; exit 1 ;; esac
+          case "$NFV_ENTRIES" in 5|10|206) ;; *) echo "::error::Invalid entry count"; exit 1 ;; esac
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.sha }}
@@ -71,7 +77,7 @@ jobs:
           python -m nfv.lean_benchmark prepare \
             --dataset paper/data/nl2post_safe.json --out .nfv-work/lean-benchmark \
             --entries "$NFV_ENTRIES" --phase "$NFV_PHASE" \
-            --model "$NFV_MODEL" --revision "$GITHUB_SHA"
+            --model "$NFV_MODEL" --revision "$GITHUB_SHA" --profile "$NFV_PROFILE"
           lean --version > .nfv-work/lean-benchmark/lean-version.txt
           cp paper/DATA_LICENSE.md .nfv-work/lean-benchmark/DATA_LICENSE.md
           cp -r paper/licenses .nfv-work/lean-benchmark/licenses
@@ -86,11 +92,7 @@ jobs:
           NFV_EXPECTED_LOGIN="$(gh api user --jq .login)"
           test -n "$NFV_EXPECTED_LOGIN"
           export NFV_EXPECTED_LOGIN
-          python -m nfv.run --backend lean --phase "$NFV_PHASE" --model "$NFV_MODEL" \
-            --data .nfv-work/lean-benchmark/inputs.json \
-            --out .nfv-work/lean-benchmark/results.jsonl --no-log \
-            --concurrency 4 --attempts 1 --max-syntax-rounds 3 --max-proof-rounds 5 \
-            --verify-budget 60 --verify-timeout 120 --llm-timeout 600 \
+          python -m nfv.lean_benchmark evaluate --out .nfv-work/lean-benchmark \
             2>&1 | tee .nfv-work/lean-benchmark/run.log
       - name: Score all selected entries, including missing results
         if: always() && steps.prepare.outcome == 'success'

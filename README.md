@@ -97,12 +97,16 @@ After the workflow is merged to the repository's default branch (`dev`):
 gh workflow run nfv-lean-bench.yml --repo microsoft/neuro-formal-verification --ref dev -f entries=206 -f phase=both
 ```
 
-Choose `entries=5` for a deterministic random pilot, or `phase=unbounded` /
+Choose `entries=5` for a deterministic random pilot, `entries=10` for five
+deterministically selected reference/mutant pairs, or `phase=unbounded` /
 `phase=refute` for one phase. `both` runs **two independent sweeps** with separate
 translations, proofs and scores; it is not the nightly verification-first PR
-classifier. Each phase uses one translation attempt, three syntax rounds, five
-proof rounds and concurrency four. Dispatching spends inference credits; there
-is no monetary cap.
+classifier. The default `profile=standard` uses one translation attempt, three
+syntax rounds, five proof rounds and a 60-second cumulative verifier budget.
+`profile=extended` uses two attempts, six syntax rounds, twelve proof rounds and
+a 300-second verifier budget per attempt. Both use concurrency four and a
+120-second per-check timeout. All budgets are frozen in the run configuration.
+Dispatching spends inference credits; there is no monetary cap.
 
 Per-phase artifacts retain the selected inputs, model/revision and dataset
 checksums, Lean version, dataset license notices, raw JSONL proof evidence,
@@ -110,6 +114,8 @@ usage logs, `summary.json` and `report.md` for 30 days. Scores also appear in th
 Actions summary. Partial runs stay unsuccessful and count unevaluated
 entries as abstentions in the full selected denominator. Nothing is published
 to the Dafny benchmark dashboard, and no schedule or repository settings change.
+Development measurements and full saved proof transcripts are retained under
+[`benchmarks/lean`](benchmarks/lean).
 
 ## Citation
 

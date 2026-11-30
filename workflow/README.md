@@ -132,4 +132,7 @@ refreshes from persistent archives through GitHub Pages without per-run commits.
 
 The separate [manual Lean micro-benchmark](../README.md#manual-github-actions-benchmark)
 evaluates the core Lean backend in independent verification/refutation sweeps.
+Its standard and extended search profiles record their exact budgets in each
+run's configuration; pilots use the same cases across profiles, with a ten-entry
+paired option for balanced reference/mutant comparisons.
 It does not change this Dafny-only PR reviewer or the nightly benchmark dashboard.

@@ -173,6 +173,60 @@ class LeanAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.rounds, 1)
         self.assertEqual(len(candidates), 2)
 
+    async def test_indented_fenced_tactics_keep_sibling_and_nested_layout(self):
+        response = "```lean\n  intro h\n  have bad := h 0\n  simp [f] at bad\n```"
+        chat = SimpleNamespace(ask=AsyncMock(return_value=LLMResponse(
+            response, "test-model", 0)))
+        candidates = []
+
+        def verify(source, **kwargs):
+            candidates.append(source)
+            return checked(Outcome.VERIFIED if len(candidates) == 2
+                           else Outcome.VERIFICATION_FAILED)
+
+        with patch.object(lean, "run_lean", side_effect=verify):
+            result = await lean_proof.prove(
+                chat, BAD, "f", refutation=True, max_rounds=1)
+        self.assertTrue(result.proved)
+        self.assertTrue(result.model.endswith(
+            "  intro h\n  have bad := h 0\n  simp [f] at bad\n"))
+        tactics = translate.extract_code(
+            "```lean\n  have h : True := by\n    trivial\n  exact h\n```",
+            dedent=True)
+        self.assertTrue(lean_proof.install_proof(MODEL, tactics).endswith(
+            "  have h : True := by\n    trivial\n  exact h\n"))
+        with self.assertRaisesRegex(ValueError, "empty Lean proof"):
+            lean_proof.install_proof(MODEL, "  -- no proof exists\n")
+
+    async def test_exhausted_verifier_budget_does_not_spend_another_model_call(self):
+        chat = SimpleNamespace(ask=AsyncMock())
+        result = checked()
+        result.duration_s = 2
+        with patch.object(lean, "run_lean", return_value=result):
+            proof = await lean_proof.prove(chat, MODEL, "f", verify_budget_s=1)
+        self.assertFalse(proof.proved)
+        chat.ask.assert_not_awaited()
+
+    async def test_translation_repairs_lean_provenance_before_freezing(self):
+        broken = MODEL.replace("-- src: source.py:2 | return n", "-- synth: return")
+        chat = SimpleNamespace(ask=AsyncMock(side_effect=[
+            LLMResponse(f"```lean\n{broken}```", "test-model", 0),
+            LLMResponse(f"```lean\n{MODEL}```", "test-model", 0),
+        ]))
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
+            source = Path(tmp) / "source.py"
+            source.write_text(SOURCE, encoding="utf-8")
+            with patch.object(lean, "type_check", return_value=checked(Outcome.VERIFIED)):
+                from dataclasses import replace
+                backend = replace(get("lean"), type_check=lean.type_check)
+                result = await translate.translate(chat, {
+                    "entry_point": "f", "postcondition": "assert return_value == n",
+                }, source, backend=backend, max_rounds=2)
+        self.assertTrue(result.ok, result)
+        self.assertEqual(result.rounds, 2)
+        self.assertIn("return n", chat.ask.await_args_list[1].args[1])
+        self.assertEqual(result.freeze_hash, hashlib.sha256(MODEL.encode()).hexdigest())
+
     async def test_rewriting_model_or_adding_assumptions_is_not_checked(self):
         chat = SimpleNamespace(ask=AsyncMock(return_value=LLMResponse(
             f"```lean\n{MODEL.replace('  n', '  n + 1')}```", "test-model", 0)))
@@ -263,7 +317,7 @@ class RealLeanTests(unittest.TestCase):
 
     def test_checked_agent_round_trip_without_inference(self):
         chat = SimpleNamespace(ask=AsyncMock(return_value=LLMResponse(
-            "```lean\nintro h\nhave bad := h 0\nsimp [f] at bad\n```", "test-model", 0)))
+            "```lean\n  intro h\n  have bad := h 0\n  simp [f] at bad\n```", "test-model", 0)))
         proof = asyncio.run(lean_proof.prove(
             chat, BAD, "f", refutation=True, max_rounds=1,
             verify_budget_s=30, verify_timeout=15))

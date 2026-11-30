@@ -4,6 +4,7 @@
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -55,6 +56,13 @@ class LeanBenchmarkTests(unittest.TestCase):
         self.assertEqual(self.dataset.read_bytes(), original)
         full = self.prepare(entries=206, out=self.root / "full")
         self.assertEqual(full["total"], 206)
+        paired = self.prepare(entries=10, out=self.root / "paired")
+        cases = json.loads((self.root / "paired" / "inputs.json").read_text())["entries"]
+        self.assertEqual(paired["total"], 10)
+        self.assertEqual(len({entry["task_id"] for entry in cases}), 5)
+        self.assertEqual(sum(entry["label"] == "correct" for entry in cases), 5)
+        repeated = self.prepare(entries=10, phase="refute", out=self.root / "repeat")
+        self.assertEqual(paired["inputs_sha256"], repeated["inputs_sha256"])
 
     def test_partial_scores_keep_all_selected_entries_in_the_denominator(self):
         self.prepare()
@@ -125,7 +133,7 @@ class LeanBenchmarkTests(unittest.TestCase):
 
     def test_invalid_dataset_size_and_configuration_fail_before_preparation(self):
         for entries, phase, model, revision in (
-            (10, "unbounded", "test-model", "a" * 40),
+            (12, "unbounded", "test-model", "a" * 40),
             (5, "both", "test-model", "a" * 40),
             (5, "unbounded", "", "a" * 40),
             (5, "unbounded", "test-model", "dev"),
@@ -146,6 +154,28 @@ class LeanBenchmarkTests(unittest.TestCase):
         (self.out / "config.json").write_text(json.dumps(config), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "invalid Lean benchmark configuration"):
             lean_benchmark.summarize(self.out, succeeded=True)
+
+    def test_evaluation_uses_frozen_budgets_and_propagates_runner_failure(self):
+        config = lean_benchmark.prepare(
+            self.dataset, self.out, entries=5, phase="refute",
+            model="test-model", revision="a" * 40, profile="extended")
+        with patch.object(lean_benchmark.subprocess, "run",
+                          return_value=SimpleNamespace(returncode=7)) as runner:
+            self.assertEqual(lean_benchmark.evaluate(self.out), 7)
+        command = runner.call_args.args[0]
+        self.assertEqual(command[command.index("--model") + 1], "test-model")
+        self.assertEqual(command[command.index("--phase") + 1], "refute")
+        self.assertEqual(
+            command[command.index("--max-proof-rounds") + 1],
+            str(config["budgets"]["max_proof_rounds"]))
+        self.assertEqual(
+            command[command.index("--verify-budget") + 1],
+            str(config["budgets"]["verify_budget"]))
+        (self.out / "inputs.json").write_text("{}", encoding="utf-8")
+        with patch.object(lean_benchmark.subprocess, "run") as runner:
+            with self.assertRaisesRegex(ValueError, "inputs changed"):
+                lean_benchmark.evaluate(self.out)
+        runner.assert_not_called()
 
 
 if __name__ == "__main__":
