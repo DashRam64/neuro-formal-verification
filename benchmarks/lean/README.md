@@ -47,7 +47,7 @@ Every arm gets the same ten inputs but independent translations.
 The extended verification arm uses 240 model calls versus 57 for standard;
 extended refutation uses 168 versus 45, without additional pilot refutations.
 The full comparison therefore uses extended verification and standard
-refutation. Higher full-sweep concurrency (24/12 respectively) bounds wall time
+refutation. The first full sweep used concurrency 24/12 respectively
 without changing per-entry proof budgets. These small, stochastic,
 benchmark-specific measurements do not establish a general optimum.
 
@@ -60,6 +60,32 @@ It contains 69 verification proofs (two label disagreements) and 86 refutations
 Recovery preserves these records byte-for-byte, evaluates only missing entries,
 reduces concurrency to 16/8 and raises the response timeout to 1200 seconds.
 The recovery configuration records both revisions and both budget sets.
+
+### Interpreting label disagreements
+
+The partial run's eight reference-labelled refutations use these frozen-model
+inputs. They expose modeled domain or successful-return requirements; they are
+not confirmed source bugs.
+
+| Task | Modeled input | Interpretation |
+|---|---|---|
+| HumanEval/11 | `"0"`, `""` | The documented binary-string domain does not require equal lengths. |
+| HumanEval/17 | `" "` | Whitespace splitting admits no note tokens, whereas explicit-space splitting produces empty tokens. |
+| HumanEval/114 | `[]` | The model requires a successful minimum over an empty input. |
+| HumanEval/153 | `class_name=""`, `extensions=[]` | The model requires a successful maximum over empty extensions. |
+| HumanEval/4 | `[]` | The model rejects division by zero instead of returning a value satisfying the assertion. |
+| HumanEval/111 | `" "` | The model admits whitespace-only input but cannot take the maximum of empty counts. |
+| HumanEval/47 | `[]` | The model requires a successful median of an empty list. |
+| HumanEval/106 | `n=-1` | The asserted returned length cannot equal a negative integer. |
+
+Two mutant-labelled verification proofs also require caution. HumanEval/116's
+changed negative-value branch is outside its documented non-negative domain.
+HumanEval/151 proves only the supplied integer/non-negative return assertion,
+not the documented sum-of-squares behavior. Its model also represents inputs as
+`List Int`, excluding the non-integer numbers mentioned in the documentation;
+the proof therefore does **not** cover that source input domain. Kernel
+acceptance checks the translated proposition, not the faithfulness of these
+representations. All disagreements remain included in the published scores.
 
 The source dataset remains in [`paper/data`](../../paper/data) with its
 [data license](../../paper/DATA_LICENSE.md), [provenance](../../paper/DATA_PROVENANCE.md)

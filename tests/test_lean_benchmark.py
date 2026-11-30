@@ -158,7 +158,8 @@ class LeanBenchmarkTests(unittest.TestCase):
     def test_evaluation_uses_frozen_budgets_and_propagates_runner_failure(self):
         config = lean_benchmark.prepare(
             self.dataset, self.out, entries=5, phase="refute",
-            model="test-model", revision="a" * 40, profile="extended", concurrency=8)
+            model="test-model", revision="a" * 40, profile="extended", concurrency=8,
+            llm_timeout=1200)
         with patch.object(lean_benchmark.subprocess, "run",
                           return_value=SimpleNamespace(returncode=7)) as runner:
             self.assertEqual(lean_benchmark.evaluate(self.out), 7)
@@ -172,11 +173,27 @@ class LeanBenchmarkTests(unittest.TestCase):
             command[command.index("--verify-budget") + 1],
             str(config["budgets"]["verify_budget"]))
         self.assertEqual(command[command.index("--concurrency") + 1], "8")
+        self.assertEqual(command[command.index("--llm-timeout") + 1], "1200")
         (self.out / "inputs.json").write_text("{}", encoding="utf-8")
         with patch.object(lean_benchmark.subprocess, "run") as runner:
             with self.assertRaisesRegex(ValueError, "inputs changed"):
                 lean_benchmark.evaluate(self.out)
         runner.assert_not_called()
+
+    def test_response_timeout_bounds_are_enforced_before_writing_configuration(self):
+        for timeout in (0, 3601):
+            with self.subTest(timeout=timeout):
+                with self.assertRaisesRegex(ValueError, "between 1 and 3600"):
+                    lean_benchmark.prepare(
+                        self.dataset, self.out, entries=5, phase="refute",
+                        model="test-model", revision="a" * 40, llm_timeout=timeout)
+                self.assertFalse(self.out.exists())
+        for timeout in (1, 3600):
+            with self.subTest(timeout=timeout):
+                config = lean_benchmark.prepare(
+                    self.dataset, self.out, entries=5, phase="refute",
+                    model="test-model", revision="a" * 40, llm_timeout=timeout)
+                self.assertEqual(config["budgets"]["llm_timeout"], timeout)
 
     def test_resume_validates_prior_evidence_and_passes_explicit_resume_flag(self):
         self.prepare()
