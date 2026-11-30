@@ -158,7 +158,7 @@ class LeanBenchmarkTests(unittest.TestCase):
     def test_evaluation_uses_frozen_budgets_and_propagates_runner_failure(self):
         config = lean_benchmark.prepare(
             self.dataset, self.out, entries=5, phase="refute",
-            model="test-model", revision="a" * 40, profile="extended")
+            model="test-model", revision="a" * 40, profile="extended", concurrency=8)
         with patch.object(lean_benchmark.subprocess, "run",
                           return_value=SimpleNamespace(returncode=7)) as runner:
             self.assertEqual(lean_benchmark.evaluate(self.out), 7)
@@ -171,6 +171,7 @@ class LeanBenchmarkTests(unittest.TestCase):
         self.assertEqual(
             command[command.index("--verify-budget") + 1],
             str(config["budgets"]["verify_budget"]))
+        self.assertEqual(command[command.index("--concurrency") + 1], "8")
         (self.out / "inputs.json").write_text("{}", encoding="utf-8")
         with patch.object(lean_benchmark.subprocess, "run") as runner:
             with self.assertRaisesRegex(ValueError, "inputs changed"):

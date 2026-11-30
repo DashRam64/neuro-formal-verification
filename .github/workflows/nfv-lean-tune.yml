@@ -19,20 +19,26 @@ concurrency:
 jobs:
   evaluate:
     if: >-
-      startsWith(github.event.head_commit.message, 'Lean tuning pilot 1 [lean-tune-20261130]') &&
+      startsWith(github.event.head_commit.message, 'Lean tuned full sweep [lean-tune-full-20261130]') &&
       github.run_attempt == 1
     runs-on: ubuntu-22.04
     timeout-minutes: 360
     strategy:
       fail-fast: false
       matrix:
-        phase: ["unbounded", "refute"]
-        profile: ["standard", "extended"]
+        include:
+          - phase: unbounded
+            profile: extended
+            concurrency: 24
+          - phase: refute
+            profile: standard
+            concurrency: 12
     env:
       NFV_MODEL: gpt-5.6-sol
       NFV_PHASE: ${{ matrix.phase }}
       NFV_PROFILE: ${{ matrix.profile }}
-      NFV_ENTRIES: "10"
+      NFV_ENTRIES: "206"
+      NFV_CONCURRENCY: ${{ matrix.concurrency }}
       PYTHONUNBUFFERED: "1"
     steps:
       - name: Require personal billing
@@ -66,7 +72,8 @@ jobs:
           python -m nfv.lean_benchmark prepare \
             --dataset paper/data/nl2post_safe.json --out .nfv-work/lean-benchmark \
             --entries "$NFV_ENTRIES" --phase "$NFV_PHASE" \
-            --model "$NFV_MODEL" --revision "$GITHUB_SHA" --profile "$NFV_PROFILE"
+            --model "$NFV_MODEL" --revision "$GITHUB_SHA" --profile "$NFV_PROFILE" \
+            --concurrency "$NFV_CONCURRENCY"
           lean --version > .nfv-work/lean-benchmark/lean-version.txt
           cp paper/DATA_LICENSE.md .nfv-work/lean-benchmark/DATA_LICENSE.md
           cp -r paper/licenses .nfv-work/lean-benchmark/licenses

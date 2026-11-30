@@ -33,6 +33,24 @@ fail on those modeled inputs. These are domain/specification discrepancies to
 triage, not confirmed source bugs; no input restriction was added to hide them.
 This replay is not a fresh end-to-end benchmark run.
 
+## Paired budget pilot
+
+Run [46503184357](https://github.com/microsoft/neuro-formal-verification/actions/runs/46503184357)
+uses five tasks selected with seed zero, each with its reference and mutant.
+Every arm gets the same ten inputs but independent translations.
+
+| Profile | Attempts / syntax / proof rounds | Verifier seconds per attempt | Reference proofs | Mutant refutations | Label disagreements |
+|---|---|---:|---:|---:|---:|
+| Standard | 1 / 3 / 5 | 60 | 1/5 | 5/5 | 0 |
+| Extended | 2 / 6 / 12 | 300 | 3/5 | 5/5 | 0 |
+
+The extended verification arm uses 240 model calls versus 57 for standard;
+extended refutation uses 168 versus 45, without additional pilot refutations.
+The full comparison therefore uses extended verification and standard
+refutation. Higher full-sweep concurrency (24/12 respectively) bounds wall time
+without changing per-entry proof budgets. These small, stochastic,
+benchmark-specific measurements do not establish a general optimum.
+
 The source dataset remains in [`paper/data`](../../paper/data) with its
 [data license](../../paper/DATA_LICENSE.md), [provenance](../../paper/DATA_PROVENANCE.md)
 and [upstream notices](../../paper/licenses). Those terms also apply to source

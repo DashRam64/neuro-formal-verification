@@ -1,0 +1,23 @@
+{
+  "run_url": "https://github.com/microsoft/neuro-formal-verification/actions/runs/46503184357",
+  "revision": "35473f78bcd599bc31c6f7293b364eb4ad2295ce",
+  "scope": "Ten fixed cases (five paired tasks), independent translations per arm",
+  "files": {
+    "extended-refute/results.jsonl.gz": {
+      "uncompressed_sha256": "571e02c08d4bbacd3e13251a5e0d24aa60f0a8f67624fd332ae4e001bdb0b6e5",
+      "compressed_sha256": "3bea6e8dc9c969689279f2bcbcaf1d451d8b658beda5424c1db9ff8cfbbe8eff"
+    },
+    "extended-unbounded/results.jsonl.gz": {
+      "uncompressed_sha256": "d2202dbcda0633183d00176521958de2523806affbc4a3d883746f81dcc81657",
+      "compressed_sha256": "38c74bb6c83b2990f7c435cc852bfd09d6841acfbe907a54bfa311b18e19cdcd"
+    },
+    "standard-refute/results.jsonl.gz": {
+      "uncompressed_sha256": "bc8fcb23ea2f55ef02bd282180baf6ef4a8ed36f720d0e7f8cdf433beade427b",
+      "compressed_sha256": "5656ec60d35689b6be982592f2417b1cf1ae0f42a08a6719dd248a988b7f2fae"
+    },
+    "standard-unbounded/results.jsonl.gz": {
+      "uncompressed_sha256": "06af474070c23f44118c9348b5748cea318fdd6fbb4db31336a1127ab21ce396",
+      "compressed_sha256": "aa67774f0636550d712308493dd5dc416559acd397fe7fcd3452e362f2a5ea05"
+    }
+  }
+}

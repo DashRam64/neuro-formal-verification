@@ -21,6 +21,10 @@ on:
         type: choice
         options: ["standard", "extended"]
         default: "standard"
+      concurrency:
+        description: Concurrent entries per phase (1-24)
+        type: number
+        default: 4
 
 permissions:
   contents: read
@@ -43,6 +47,7 @@ jobs:
       NFV_PHASE: ${{ matrix.phase }}
       NFV_ENTRIES: ${{ inputs.entries }}
       NFV_PROFILE: ${{ inputs.profile }}
+      NFV_CONCURRENCY: ${{ inputs.concurrency }}
     steps:
       - name: Require explicit manual inputs and personal billing
         env:
@@ -77,7 +82,8 @@ jobs:
           python -m nfv.lean_benchmark prepare \
             --dataset paper/data/nl2post_safe.json --out .nfv-work/lean-benchmark \
             --entries "$NFV_ENTRIES" --phase "$NFV_PHASE" \
-            --model "$NFV_MODEL" --revision "$GITHUB_SHA" --profile "$NFV_PROFILE"
+            --model "$NFV_MODEL" --revision "$GITHUB_SHA" --profile "$NFV_PROFILE" \
+            --concurrency "$NFV_CONCURRENCY"
           lean --version > .nfv-work/lean-benchmark/lean-version.txt
           cp paper/DATA_LICENSE.md .nfv-work/lean-benchmark/DATA_LICENSE.md
           cp -r paper/licenses .nfv-work/lean-benchmark/licenses

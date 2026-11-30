@@ -34,13 +34,16 @@ def _write_json(path: Path, value: dict) -> None:
 
 
 def prepare(dataset: Path, out: Path, *, entries: int, phase: str,
-            model: str, revision: str, profile: str = "standard") -> dict:
+            model: str, revision: str, profile: str = "standard",
+            concurrency: int | None = None) -> dict:
     if entries not in (5, 10, 206) or phase not in ("unbounded", "refute"):
         raise ValueError("choose 5, 10 or 206 entries and unbounded or refute")
     if not model.strip() or not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("a model and immutable 40-hex NFV revision are required")
     if profile not in PROFILES:
         raise ValueError("unknown Lean budget profile")
+    if concurrency is not None and not 1 <= concurrency <= 24:
+        raise ValueError("Lean concurrency must be between 1 and 24")
     data = dataset.read_bytes()
     cases = json.loads(data)["entries"]
     if len(cases) != 206:
@@ -71,6 +74,8 @@ def prepare(dataset: Path, out: Path, *, entries: int, phase: str,
         "total": len(selected),
         "profile": profile, "budgets": dict(PROFILES[profile]),
     }
+    if concurrency is not None:
+        config["budgets"]["concurrency"] = concurrency
     out.mkdir(parents=True, exist_ok=True)
     (out / "inputs.json").write_bytes(inputs)
     _write_json(out / "config.json", config)
@@ -175,6 +180,7 @@ def main() -> int:
     prep.add_argument("--model", required=True)
     prep.add_argument("--revision", required=True)
     prep.add_argument("--profile", choices=PROFILES, default="standard")
+    prep.add_argument("--concurrency", type=int)
     run = commands.add_parser("evaluate")
     run.add_argument("--out", type=Path, required=True)
     score = commands.add_parser("summarize")
@@ -183,7 +189,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.command == "prepare":
         prepare(args.dataset, args.out, entries=args.entries, phase=args.phase,
-                model=args.model, revision=args.revision, profile=args.profile)
+                model=args.model, revision=args.revision, profile=args.profile,
+                concurrency=args.concurrency)
         return 0
     if args.command == "evaluate":
         return evaluate(args.out)
