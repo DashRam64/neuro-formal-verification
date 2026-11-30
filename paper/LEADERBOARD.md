@@ -20,10 +20,16 @@ bugs or proofs of source correctness. Source mappings are provenance, not proof
 of semantic equivalence.
 
 Only completed 206-entry runs enter the ranking. Each tool/backend/model uses
-its **latest completed full run**, not its best run or an aggregation across
-attempts. A newer partial run, failed retry or pilot cannot displace that result.
-Collapsed run history retains those runs and each selected attempt's publication
-link. Raw verdict counts remain available in the downloadable data and linked
+its **best historical completed full run**, selected by F1, then coverage and
+recency (with newer successful attempts breaking otherwise identical ties).
+Scores are never aggregated across runs or attempts. Partial runs, failed
+attempts and pilots cannot displace that result. The selected date, NFV commit
+and budgets remain visible; best historical scores do not measure only the
+latest implementation.
+The page and downloadable data retain only one selected result per
+tool/backend/model configuration, with no run-history listing. Older runs,
+pilots and failures remain in Actions and the persistent Discussion archives.
+Raw verdict counts remain available in the downloadable data and linked
 statistics rather than the leaderboard table.
 
 Ranking uses **F1**, then decisive coverage and recency. For this benchmark,

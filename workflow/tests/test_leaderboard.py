@@ -73,7 +73,7 @@ class LeaderboardTests(unittest.TestCase):
     def data(self, records):
         return leaderboard.leaderboard_data(records, REPO, self.dataset_hash)
 
-    def test_latest_per_model_not_best_of_and_historical_models_remain_in_history(self):
+    def test_best_f1_per_configuration_only_without_history(self):
         records = [self.record(correct=90),
                    self.record(124, day=14, correct=70),
                    self.record(125, "gpt-6.2-sol", day=14, correct=75),
@@ -81,13 +81,14 @@ class LeaderboardTests(unittest.TestCase):
                    self.record(127, "gpt-6.1-sol", day=14, correct=95)]
         records[1][0]["run"]["release_sha"] = "b" * 40
         data = self.data(records)
-        self.assertEqual([row["run"]["run_id"] for row in data["leaderboard"]], ["126", "125", "124"])
-        self.assertEqual(len(data["history"]), 5)
-        self.assertEqual(data["leaderboard"][-1]["run"]["release_sha"], "b" * 40)
+        self.assertEqual([row["run"]["run_id"] for row in data["leaderboard"]], ["123", "126", "125"])
+        self.assertNotIn("history", data)
+        self.assertEqual(len(data["leaderboard"]), 3)
+        self.assertEqual(data["leaderboard"][0]["run"]["release_sha"], RELEASE)
         self.assertEqual(data["leaderboard"][0]["backend"], "dafny")
-        self.assertEqual(data["leaderboard"][0]["labels"], {"verified": 90, "refuted": 80, "abstain": 36})
+        self.assertEqual(data["leaderboard"][0]["labels"], {"verified": 100, "refuted": 80, "abstain": 26})
 
-    def test_partial_pilots_old_attempts_and_failed_retries_cannot_displace_success(self):
+    def test_best_successful_attempt_wins_without_pilots_or_failed_retries(self):
         success = self.record(attempt=2)
         partial = self.record(124, day=14, completed=False)
         pilot = self.record(125, day=15, total=5)
@@ -95,10 +96,17 @@ class LeaderboardTests(unittest.TestCase):
         retry = self.record(attempt=3, completed=False)
         older = self.record(attempt=1, correct=90)
         data = self.data([success, partial, pilot, legacy_pilot, retry, older])
-        self.assertEqual(data["latest"]["run"]["sweep_id"], "123-2")
-        self.assertEqual(data["leaderboard"][0]["run"]["sweep_id"], "123-2")
-        self.assertEqual(len(data["history"]), 4)
-        self.assertFalse(data["history"][2]["completed"])
+        self.assertEqual(data["leaderboard"][0]["run"]["sweep_id"], "123-1")
+        self.assertEqual(len(data["leaderboard"]), 1)
+        self.assertNotIn("history", data)
+
+    def test_equal_best_scores_prefer_newer_run_then_newer_successful_attempt(self):
+        records = [self.record(), self.record(124, day=14),
+                   self.record(124, day=14, attempt=2)]
+        for ordered in (records, list(reversed(records))):
+            data = self.data(ordered)
+            self.assertEqual(len(data["leaderboard"]), 1)
+            self.assertEqual(data["leaderboard"][0]["run"]["sweep_id"], "124-2")
 
     def test_bad_counts_metrics_links_dataset_and_unsupported_backends_fail_closed(self):
         original, url = self.record()
@@ -162,7 +170,7 @@ class LeaderboardTests(unittest.TestCase):
             decisive=206, matched=0, accuracy=0, coverage=1, answered_accuracy=0)
         self.assertEqual(self.data([(first, url)])["leaderboard"][0]["f1"], 0)
 
-    def test_cost_conversion_counts_hidden_and_history_collapsed(self):
+    def test_cost_conversion_counts_hidden_and_history_absent(self):
         summary, url = self.record()
         summary["ai_credits"] = {"total": 3986.68552}
         data = self.data([(summary, url)])
@@ -170,9 +178,13 @@ class LeaderboardTests(unittest.TestCase):
         html = leaderboard.render_site(data)
         self.assertIn("<td>$39.87</td>", html)
         self.assertIn("100 AIC = $1", html)
+        self.assertIn('<th scope="col">Recall<br>(agreement)</th>', html)
+        self.assertIn('<th scope="col">Precision<br>(decisive accuracy)</th>', html)
         for label in ("Verified", "Refuted", "Abstain", "AI credits"):
             self.assertNotIn(f'<th scope="col">{label}</th>', html)
-        self.assertIn('<section id="history"><details><summary>', html)
+        self.assertNotIn('id="history"', html)
+        self.assertNotIn('href="#history"', html)
+        self.assertNotIn("Run history", html)
         self.assertIn('<section id="submit"><details><summary>', html)
         self.assertNotIn('<a href="#submit">', html)
         self.assertNotIn("<details open", html)
@@ -183,10 +195,10 @@ class LeaderboardTests(unittest.TestCase):
 
     def test_html_escapes_all_metadata_and_explains_submission_and_evidence_limits(self):
         summary, url = self.record()
-        summary["run"]["model"] = '<script>alert("model")</script>'
         summary["run"]["limits"] = {"<script>": "</pre><script>alert('budget')</script>"}
         partial = self.record(124, completed=False)
         data = self.data([(summary, url), partial])
+        data["leaderboard"][0]["run"]["model"] = '<script>alert("model")</script>'
         html = leaderboard.render_site(data)
         page = Page()
         page.feed(html)
@@ -194,7 +206,7 @@ class LeaderboardTests(unittest.TestCase):
         self.assertIn("default-src 'none'", html)
         self.assertIn("&lt;script&gt;", html)
         for text in ("Submit a new tool", "source-correctness", "strengthened-domain",
-                     "no automatic external-tool ingestion", "artifacts expire", "not best-of"):
+                     "no automatic external-tool ingestion", "artifacts expire", "Best historical"):
             self.assertIn(text, html)
         self.assertIn(f"https://github.com/{REPO}/blob/dev/paper/LEADERBOARD.md", page.links)
         self.assertNotIn("Register your tool", html)

@@ -99,8 +99,12 @@ def leaderboard_data(records, repo, dataset_hash):
     repo = repository(repo)
     for summary, url in records:
         validate_record(summary, url, repo, dataset_hash)
-    history = bench.selected_records(records)
-    full = bench.completed_full_records(records)
+    full = [record for record in records if record[0]["completed"] is True
+            and record[0]["run"]["total"] == bench.TOTAL
+            and record[0]["evaluated"] == bench.TOTAL and not record[0]["errors"]]
+    full.sort(key=lambda item: (-f1_score(item[0]), -item[0]["coverage"],
+                               -bench.utc_date(item[0]["publication_run_created_at"]).timestamp(),
+                               -int(item[0]["run"]["run_id"]), -bench.publication_attempt(item[0])))
     configurations = {}
     for record in full:
         run = record[0]["run"]
@@ -109,10 +113,7 @@ def leaderboard_data(records, repo, dataset_hash):
         key = (run.get("tool", "nfv"), run.get("backend", "dafny"),
                run["model"], run["dataset_sha256"])
         configurations.setdefault(key, record)
-    ranked = sorted(configurations.values(),
-                    key=lambda item: (-f1_score(item[0]), -item[0]["coverage"],
-                                      -bench.utc_date(item[0]["publication_run_created_at"]).timestamp(),
-                                      -int(item[0]["run"]["run_id"])))
+    ranked = list(configurations.values())
 
     def public(record):
         summary, url = record
@@ -131,12 +132,10 @@ def leaderboard_data(records, repo, dataset_hash):
 
     return {"schema": 1, "repository": repo, "dataset_sha256": dataset_hash, "models": list(MODELS),
             "track": "native-dafny-model-conditional",
-            "selection": "Latest completed full run per tool, backend and model; not best-of.",
+            "selection": "Best historical completed full run per tool, backend and model, selected by F1.",
             "ranking": "F1 (recall = agreement; precision = decisive accuracy), then coverage, then recency.",
             "cost_conversion": {"ai_credits_per_usd": 100},
-            "latest": public(full[0]) if full else None,
-            "leaderboard": [public(record) for record in ranked],
-            "history": [public(record) for record in history]}
+            "leaderboard": [public(record) for record in ranked]}
 
 
 def render_site(data):
@@ -150,7 +149,7 @@ def render_site(data):
     def table(rows, ranked=False):
         headers = (["Rank"] if ranked else []) + [
             "Date (UTC) / statistics", "Tool / backend / model", "NFV commit / budgets", "Status",
-            "F1", "Recall (agreement)", "Precision (decisive accuracy)",
+            "F1", "Recall\n(agreement)", "Precision\n(decisive accuracy)",
             "Coverage", "Wall time", "Est. cost (USD)", "Run / evidence"]
         body = []
         for index, row in enumerate(rows, 1):
@@ -173,14 +172,10 @@ def render_site(data):
                     f"<li>{escape(str(error))}</li>" for error in row["errors"]) + "</ul></details>"
             body.append("<tr>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>")
         return ('<div class="scroll"><table><thead><tr>'
-                + "".join(f'<th scope="col">{escape(header)}</th>' for header in headers)
+                + "".join('<th scope="col">' + escape(header).replace("\n", "<br>") + "</th>"
+                          for header in headers)
                 + "</tr></thead><tbody>" + "".join(body) + "</tbody></table></div>")
 
-    latest = data["latest"]
-    latest_text = (f"Latest completed full run: "
-                   + link(latest["statistics_url"], bench.utc_date(
-                       latest["publication_run_created_at"]).strftime("%Y-%m-%d %H:%M UTC"))
-                   + " / " + escape(latest["run"]["model"]) + ".") if latest else "No completed full run is archived yet."
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -204,9 +199,8 @@ summary {{ cursor: pointer; }}
 <header><h1>nfv-micro-bench leaderboard</h1>
 <p>206 Python programs, their docstrings and complete supplied postconditions.</p>
 <nav>{link(home, "Repository")} <a href="#leaderboard">Leaderboard</a>
-<a href="#history">Run history</a>
 <a href="leaderboard.json">Download JSON</a></nav></header>
-<main><p>{latest_text}</p>
+<main>
 <p class="notice"><strong>Prototype: native Dafny, model-conditional track.</strong>
 NFV proofs and NFV refutations concern translated models under stated assumptions, not source-correctness proofs
 or confirmed source bugs. Inherited correct/incorrect labels are not independently proved ground truth.
@@ -214,9 +208,10 @@ This track does not certify whole-file semantic equivalence or original-domain c
 Lean and independently submitted tool results require an approved checker before ranking.</p>
 <section id="leaderboard"><h2>Leaderboard</h2>
 <p>{escape(data["selection"])} Active models: {escape(", ".join(MODELS))}.
-Other historical models remain in collapsed run history. Rankings use F1, then coverage and recency.
+Rankings use F1, then coverage and recency.
 Different commits and budgets are disclosed, not controlled comparisons.
-Pilots and partial/failed sweeps never enter the ranking or replace the latest full result.</p>
+Pilots and partial/failed sweeps never enter the ranking or replace a completed full result.
+Best historical scores may come from older NFV versions; they do not measure only the latest implementation.</p>
 {table(data["leaderboard"], ranked=True) if data["leaderboard"] else "<p>No eligible full runs yet.</p>"}
 </section><section id="metrics"><h2>How to read the results</h2>
 <p><strong>Verified</strong>: accepted proof of the complete supplied property.
@@ -234,12 +229,6 @@ missing accounting is unavailable, not zero.</p>
 <p>Dataset SHA-256: <code>{escape(data["dataset_sha256"])}</code>.
 {link(home + "/blob/dev/paper/DATA_LICENSE.md", "Dataset license")} and
 {link(home + "/blob/dev/paper/DATA_PROVENANCE.md", "attribution")}.</p></section>
-<section id="history"><details><summary>Run history (older runs and pilots)</summary>
-<p>One selected attempt per run; a failed retry cannot downgrade a completed success.
-Archived statistics persist, but Actions evidence artifacts expire. An expired evidence link is not fresh proof replay.
-The site refreshes after the nightly Actions workflow completes, without rerunning inference.
-Failures before statistics publication remain visible in {link(home + "/actions/workflows/nfv-micro-bench.yml", "Actions")}.</p>
-{table(data["history"])}</details></section>
 <section id="submit"><details><summary>Submit a new tool</summary>
 <p>Interested in contributing a tool? The {link(guide, "public submission guide")}
 describes the proposed process; no registration is needed to read it.</p>
@@ -260,6 +249,9 @@ Every source line needs a mapping or explicit non-executable classification.
 Mappings establish provenance, not semantic equivalence.
 See the {link(guide, "submission protocol and artifact layout")}.</p></details></section></main>
 <footer><p>Generated deterministically from validated, Actions-owned benchmark archives.
+The site refreshes after nightly Actions runs without additional inference.
+Older runs and failures remain in {link(home + "/actions/workflows/nfv-micro-bench.yml", "Actions")},
+not in the leaderboard. Evidence artifacts expire; a link is not fresh proof replay.
 No inference, source execution or proof execution occurs during site generation.</p></footer>
 </body></html>
 """
@@ -270,7 +262,7 @@ def build_site(api, repo, dataset, output):
     dataset_hash = hashlib.sha256(Path(dataset).read_bytes()).hexdigest()
     _, _, records, _, _ = bench.archived_statistics(api, repo)
     data = leaderboard_data(records, repo, dataset_hash)
-    if data["latest"] is None:
+    if not data["leaderboard"]:
         raise Abstain("No completed full benchmark run is archived; refusing to replace the site")
     html = render_site(data)
     encoded = json.dumps(data, sort_keys=True, indent=2, allow_nan=False) + "\n"
