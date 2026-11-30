@@ -173,6 +173,8 @@ class LeaderboardTests(unittest.TestCase):
         for label in ("Verified", "Refuted", "Abstain", "AI credits"):
             self.assertNotIn(f'<th scope="col">{label}</th>', html)
         self.assertIn('<section id="history"><details><summary>', html)
+        self.assertIn('<section id="submit"><details><summary>', html)
+        self.assertNotIn('<a href="#submit">', html)
         self.assertNotIn("<details open", html)
         summary.pop("ai_credits")
         row = self.data([(summary, url)])["leaderboard"][0]
