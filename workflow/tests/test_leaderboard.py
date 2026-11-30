@@ -1,0 +1,200 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+import copy
+from contextlib import redirect_stderr
+import hashlib
+from html.parser import HTMLParser
+import io
+import json
+from pathlib import Path
+import shutil
+import unittest
+import uuid
+from unittest.mock import patch
+
+from nfv_workflow import benchmark, leaderboard
+from nfv_workflow.github import Abstain
+from test_benchmark import PublicationAPI, RELEASE, REPO, ROOT
+
+
+class Page(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.tags, self.links, self.labels = [], [], []
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.append(tag)
+        if tag == "a":
+            self.links.append(dict(attrs)["href"])
+
+    def handle_data(self, data):
+        self.labels.append(data)
+
+
+class LeaderboardTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(__file__).parent / ".general-scratch" / uuid.uuid4().hex
+        self.directory.mkdir(parents=True)
+        self.dataset = ROOT / "paper/data/nl2post_safe.json"
+        self.dataset_hash = hashlib.sha256(self.dataset.read_bytes()).hexdigest()
+
+    def tearDown(self):
+        shutil.rmtree(self.directory)
+
+    def record(self, run_id=123, model="gpt-5.6-sol", day=13, *, total=206,
+               completed=True, attempt=1, correct=80):
+        matrix = ({"correct": {"correct": correct, "incorrect": 5, "abstain": 98 - correct},
+                   "incorrect": {"correct": 10, "incorrect": 75, "abstain": 18}}
+                  if total == 206 else
+                  {"correct": {"correct": 0, "incorrect": 0, "abstain": total},
+                   "incorrect": {"correct": 0, "incorrect": 0, "abstain": 0}})
+        predictions = {label: sum(cells[label] for cells in matrix.values())
+                       for label in benchmark.PREDICTIONS}
+        decisive = predictions["correct"] + predictions["incorrect"]
+        matched = matrix["correct"]["correct"] + matrix["incorrect"]["incorrect"]
+        stamp = f"2026-11-{day:02}T03:00:00+00:00"
+        summary = {
+            "schema": 1,
+            "run": {"repository": REPO, "run_id": str(run_id), "sweep_id": f"{run_id}-{attempt}",
+                    "release_sha": RELEASE, "model": model, "limits": {"proof_rounds": 10},
+                    "dataset_sha256": self.dataset_hash, "total": total, "started_at": stamp,
+                    "shards": 26 if total == 206 else 1, "billing": "personal-pat"},
+            "publication_run_created_at": stamp, "finished_at": stamp,
+            "elapsed_seconds": 3600, "completed": completed, "evaluated": total, "not_evaluated": 0,
+            "predictions": predictions, "matrix": matrix, "matched": matched, "decisive": decisive,
+            "accuracy": matched / total, "coverage": decisive / total,
+            "answered_accuracy": matched / decisive if decisive else None,
+            "abstention_reasons": {}, "recorded_usage": None, "recorded_responses": 0,
+            "errors": [] if completed else ["Worker failed <script>alert('x')</script>"],
+        }
+        return summary, f"https://github.com/{REPO}/discussions/1#discussioncomment-{run_id}"
+
+    def data(self, records):
+        return leaderboard.leaderboard_data(records, REPO, self.dataset_hash)
+
+    def test_latest_per_model_not_best_of_and_historical_models_remain_in_history(self):
+        records = [self.record(correct=90),
+                   self.record(124, day=14, correct=70),
+                   self.record(125, "gpt-6.2-sol", day=14, correct=75),
+                   self.record(126, "claude-opus-5.5", day=14, correct=80),
+                   self.record(127, "gpt-6.1-sol", day=14, correct=95)]
+        records[1][0]["run"]["release_sha"] = "b" * 40
+        data = self.data(records)
+        self.assertEqual([row["run"]["run_id"] for row in data["leaderboard"]], ["126", "125", "124"])
+        self.assertEqual(len(data["history"]), 5)
+        self.assertEqual(data["leaderboard"][-1]["run"]["release_sha"], "b" * 40)
+        self.assertEqual(data["leaderboard"][0]["backend"], "dafny")
+        self.assertEqual(data["leaderboard"][0]["labels"], {"verified": 90, "refuted": 80, "abstain": 36})
+
+    def test_partial_pilots_old_attempts_and_failed_retries_cannot_displace_success(self):
+        success = self.record(attempt=2)
+        partial = self.record(124, day=14, completed=False)
+        pilot = self.record(125, day=15, total=5)
+        legacy_pilot = self.record(126, day=16, total=1)
+        retry = self.record(attempt=3, completed=False)
+        older = self.record(attempt=1, correct=90)
+        data = self.data([success, partial, pilot, legacy_pilot, retry, older])
+        self.assertEqual(data["latest"]["run"]["sweep_id"], "123-2")
+        self.assertEqual(data["leaderboard"][0]["run"]["sweep_id"], "123-2")
+        self.assertEqual(len(data["history"]), 4)
+        self.assertFalse(data["history"][2]["completed"])
+
+    def test_bad_counts_metrics_links_dataset_and_unsupported_backends_fail_closed(self):
+        original, url = self.record()
+        mutations = [
+            lambda s: s.update(accuracy=1),
+            lambda s: s.update(answered_accuracy=float("nan")),
+            lambda s: s.update(decisive=True),
+            lambda s: s["predictions"].update(correct=-1),
+            lambda s: s["matrix"]["correct"].update(abstain=0),
+            lambda s: s.update(not_evaluated=1),
+            lambda s: s.update(elapsed_seconds=float("inf")),
+            lambda s: s.update(ai_credits={"total": -1}),
+            lambda s: s["run"].update(dataset_sha256="b" * 64),
+            lambda s: s["run"].update(backend="lean"),
+            lambda s: s["run"].update(tool="unreviewed-tool"),
+        ]
+        for mutate in mutations:
+            with self.subTest(mutation=mutate):
+                summary = copy.deepcopy(original)
+                mutate(summary)
+                with self.assertRaises(Abstain):
+                    self.data([(summary, url)])
+        for unsafe in ("javascript:alert(1)", "https://evil.example/x",
+                       f"https://github.com/{REPO}/discussions/1?redirect=evil",
+                       "https://github.com/other/repo/discussions/1"):
+            with self.subTest(url=unsafe), self.assertRaises(Abstain):
+                self.data([(original, unsafe)])
+
+    def test_no_decisive_results_are_na_and_zero_not_missing(self):
+        summary, url = self.record()
+        summary.update(matrix={label: {"correct": 0, "incorrect": 0, "abstain": 103}
+                               for label in benchmark.LABELS},
+                       predictions={"correct": 0, "incorrect": 0, "abstain": 206},
+                       decisive=0, matched=0, accuracy=0, coverage=0, answered_accuracy=None,
+                       ai_credits={"total": 0})
+        html = leaderboard.render_site(self.data([(summary, url)]))
+        self.assertIn("<td>N/A</td>", html)
+        self.assertIn("<td>0.00000</td>", html)
+        self.assertIn("<td>206</td>", html)
+
+    def test_html_escapes_all_metadata_and_explains_submission_and_evidence_limits(self):
+        summary, url = self.record()
+        summary["run"]["model"] = '<script>alert("model")</script>'
+        summary["run"]["limits"] = {"<script>": "</pre><script>alert('budget')</script>"}
+        partial = self.record(124, completed=False)
+        data = self.data([(summary, url), partial])
+        html = leaderboard.render_site(data)
+        page = Page()
+        page.feed(html)
+        self.assertNotIn("script", page.tags)
+        self.assertIn("default-src 'none'", html)
+        self.assertIn("&lt;script&gt;", html)
+        for text in ("Submit a new tool", "source-correctness", "strengthened-domain",
+                     "no automatic external-tool ingestion", "artifacts expire", "not best-of"):
+            self.assertIn(text, html)
+        self.assertIn(f"https://github.com/{REPO}/issues/new?template=benchmark-tool.yml", page.links)
+        self.assertIn("leaderboard.json", page.links)
+
+    def test_site_cli_reuses_archive_and_preserves_badge_without_inference_or_publication(self):
+        records = [self.record(), self.record(124, "gpt-6.2-sol"), self.record(125, "claude-opus-5.5")]
+        api = PublicationAPI()
+        for summary, _ in records:
+            benchmark.publish(summary, api, REPO, "General")
+        original = copy.deepcopy((api.discussions, api.comments, api.mutations))
+        output = self.directory / "site"
+        with patch.object(benchmark, "GitHub", return_value=api), \
+                patch.object(benchmark, "audit", side_effect=AssertionError("No inference")):
+            args = ["site", "--repository", REPO, "--dataset", str(self.dataset), "--out", str(output)]
+            self.assertEqual(benchmark.main(args), 0)
+            before = {path.name: path.read_bytes() for path in output.iterdir()}
+            self.assertEqual(benchmark.main(args), 0)
+        self.assertEqual({path.name: path.read_bytes() for path in output.iterdir()}, before)
+        self.assertEqual(set(before), {"index.html", "leaderboard.json", "benchmark.svg", ".nojekyll"})
+        data = json.loads(before["leaderboard.json"])
+        self.assertEqual(len(data["leaderboard"]), 3)
+        self.assertEqual((api.discussions, api.comments, api.mutations), original)
+
+    def test_invalid_or_empty_archives_do_not_replace_existing_site(self):
+        output = self.directory / "site"
+        output.mkdir()
+        (output / "index.html").write_text("last deployment")
+        for records in ([], [self.record(completed=False)]):
+            with patch.object(benchmark, "archived_statistics", return_value=([], {}, records, set(), [])):
+                with self.assertRaisesRegex(Abstain, "No completed full"):
+                    leaderboard.build_site(None, REPO, self.dataset, output)
+            self.assertEqual((output / "index.html").read_text(), "last deployment")
+        summary, url = self.record()
+        summary["accuracy"] = 1
+        with patch.object(benchmark, "GitHub"), \
+                patch.object(benchmark, "archived_statistics", return_value=([], {}, [(summary, url)], set(), [])), \
+                redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(benchmark.main(
+                ["site", "--repository", REPO, "--dataset", str(self.dataset), "--out", str(output)]), 1)
+        self.assertIn("metrics disagree", errors.getvalue())
+        self.assertEqual((output / "index.html").read_text(), "last deployment")
+
+
+if __name__ == "__main__":
+    unittest.main()

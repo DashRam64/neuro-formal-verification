@@ -127,5 +127,6 @@ For expired tokens and other common problems, see the [FAQ](FAQ.md).
 Maintainers: see the [maintenance and local CLI guide](MAINTAINER.md).
 The independent [micro-benchmark](MAINTAINER.md#nightly-nfv-micro-bench) does not
 run in client repositories; its Discussion dashboard receives append-only
-snapshot comments. Its [README statistics card](MAINTAINER.md#readme-statistics-card-github-pages)
-refreshes from persistent archives through GitHub Pages without per-run commits.
+snapshot comments. Its [leaderboard and README statistics card](MAINTAINER.md#leaderboard-and-readme-statistics-card-github-pages)
+refresh from persistent archives after each nightly Actions run, without per-run
+commits or additional inference. See [tool submission instructions](../paper/LEADERBOARD.md#submit-a-new-tool).

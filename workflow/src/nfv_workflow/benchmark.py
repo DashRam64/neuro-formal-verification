@@ -90,7 +90,7 @@ def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None,
         raise Abstain("Choose a five-entry pilot or the complete 206-entry benchmark")
     if (not isinstance(model, str) or not model.strip() or model != model.strip()
             or len(model) > 200 or any(ord(char) < 32 for char in model)):
-        raise Abstain("Use the explicitly configured PR-review NFV_MODEL")
+        raise Abstain("Use an explicitly configured benchmark model")
     if not all(re.fullmatch(r"[1-9]\d*", str(value)) for value in (run_id, attempt)):
         raise Abstain("Expected positive Actions run and attempt IDs")
     limits = replace(limits or audit_limits(), minimize_assumptions=False)
@@ -106,6 +106,7 @@ def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None,
     run = {"repository": repo, "run_id": str(run_id), "sweep_id": f"{run_id}-{attempt}",
            "release_sha": release, "model": model, "limits": asdict(limits),
            "dataset_sha256": hashlib.sha256(Path(dataset).read_bytes()).hexdigest(),
+           "tool": "nfv", "backend": "dafny",
            "started_at": now(), "total": count, "shards": shards, "billing": "personal-pat"}
     # Frozen dataset order alternates reference/mutant; do not expose that order.
     entries = list(entries)
@@ -727,6 +728,10 @@ def archived_statistics(api, repo):
 
 def benchmark_card(api, repo, output):
     _, _, records, _, _ = archived_statistics(api, repo)
+    write_card(records, output)
+
+
+def write_card(records, output):
     complete = completed_full_records(records)
     if not complete:
         raise Abstain("No completed full benchmark run is archived; refusing to replace the card")
@@ -822,6 +827,10 @@ def main(argv=None):
     p = commands.add_parser("card", help="Render archived statistics without inference or publication")
     p.add_argument("--repository", required=True)
     p.add_argument("--out", required=True)
+    p = commands.add_parser("site", help="Build the leaderboard and card from archived statistics")
+    p.add_argument("--repository", required=True)
+    p.add_argument("--dataset", required=True)
+    p.add_argument("--out", required=True)
     for name in ("check-publication", "publish"):
         p = commands.add_parser(name)
         p.add_argument("--repository", required=True)
@@ -852,6 +861,9 @@ def main(argv=None):
             print(json.dumps(summary["ai_credits"]))
         elif args.command == "card":
             benchmark_card(GitHub(), args.repository, args.out)
+        elif args.command == "site":
+            from .leaderboard import build_site
+            build_site(GitHub(), args.repository, args.dataset, args.out)
         elif args.command == "check-publication":
             publication_target(GitHub(), args.repository, args.category)
         elif args.command == "publish":

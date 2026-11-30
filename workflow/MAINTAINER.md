@@ -124,8 +124,9 @@ retained paper results are unchanged.
 
 Merge the benchmark workflows to the host's actual default branch for cron.
 Scheduled runs resolve trusted `dev` once per sweep; manual runs use the selected
-workflow revision. Runs record that immutable SHA, dataset checksum and existing
-`NFV_MODEL` and repair/time budgets; there is no separate benchmark model.
+workflow revision. Runs record that immutable SHA, dataset checksum, selected
+model and existing repair/time budgets. Benchmark model selection is separate
+from the PR reviewer's `NFV_MODEL`.
 
 Use the personal-credit `COPILOT_GITHUB_TOKEN` PAT. Source checkout and repository
 API operations use the job-scoped `GITHUB_TOKEN`; no release credential is needed.
@@ -136,16 +137,21 @@ No separate publication credential is needed. Missing credentials/category or
 oversized budgets fail preflight before model calls.
 
 Set **`NFV_BENCH_ENABLED=true`** to opt in. Both scheduled and manual sweeps
-require it. The schedule is **08:17 UTC daily**; dispatch defaults to all 206
-entries. A billable five-entry random pilot uses:
+require it. The schedules are **08:17 UTC daily** (`gpt-5.6-sol`),
+**09:17 UTC daily** (`gpt-6.2-sol`) and **10:17 UTC daily**
+(`claude-opus-5.5`); each evaluates all 206 entries. Dispatch defaults to
+`gpt-5.6-sol` and all 206 entries. A billable five-entry random pilot uses:
 
 ```text
-gh workflow run nfv-micro-bench.yml --ref dev -f entries=5 --repo OWNER/REPO
+gh workflow run nfv-micro-bench.yml --ref dev -f entries=5 -f model=gpt-5.6-sol --repo OWNER/REPO
 ```
 
 Pilots report a denominator of five, not full-dataset accuracy. A full sweep
 uses 26 shards of at most eight entries, with up to ten active six-hour workers.
-It can consume substantial personal credits; there is **no monetary cap**.
+The three daily sweeps can consume substantial personal credits; there is
+**no monetary cap**. Non-cancelling concurrency serializes overlapping sweeps.
+`queue: max` retains up to 100 pending runs instead of replacing an earlier
+model's queued run. A full queue still rejects additional runs visibly in Actions.
 Preparation requires GitHub Actions to be operational on GitHub Status, but
 cannot prevent later outages. No flag or secret is enabled by adding workflow files.
 
@@ -224,15 +230,23 @@ publication may already have written the archive: **retry only publication**
 while evidence is available, not paid inference. Retrying a failed worker
 reruns that shard; there is no automatic best-of search.
 
-### README statistics card (GitHub Pages)
+### Leaderboard and README statistics card (GitHub Pages)
 
-The root README links a deterministic SVG to the dashboard. The separate
+The root README links a deterministic SVG to the dashboard and the
+[leaderboard](https://microsoft.github.io/neuro-formal-verification/). The separate
 `nfv-benchmark-pages.yml` workflow reads the same validated, Actions-owned monthly
 archives and uses the dashboard's latest completed full 206-entry run selection.
-Pilots, partial failures, old attempts and backfills cannot downgrade that result.
+It publishes `index.html`, `leaderboard.json` and the existing `benchmark.svg`
+in one Pages artifact. Each tool/backend/model's latest completed full run enters
+the ranking, not its best historical run. History includes pilots and partial
+failures, but neither can downgrade completed full results.
 Missing or invalid archived statistics fail the build without deploying.
 It makes no inference calls, needs no PAT, edits no Discussions and pushes no
 repository changes. Archive statistics survive evidence-artifact expiry.
+The current native Dafny track is model-conditional, not a certificate of
+whole-source equivalence or original-domain coverage. Other backends require
+checker integration, not just a metadata label. See
+[tool submissions and scoring](../paper/LEADERBOARD.md).
 
 For `microsoft/neuro-formal-verification`, a repository administrator must enable
 **Settings > Pages > Build and deployment > Source: GitHub Actions**. The existing
@@ -244,7 +258,7 @@ Pages resource; resolve policy blocks with an administrator, not another token
 or a broader environment.
 
 Before enabling, confirm no other workflow/site owns Pages: a deployment replaces
-the entire site, not just one file. This workflow owns the card-only Pages site;
+the entire site, not just one file. This workflow owns the leaderboard and card;
 integrate other content into its artifact before sharing that site. After merging
 to `dev` and configuring Pages, activate and bootstrap without inference:
 
@@ -256,9 +270,11 @@ gh api repos/microsoft/neuro-formal-verification/pages --jq .html_url
 curl --fail https://microsoft.github.io/neuro-formal-verification/benchmark.svg
 ```
 
-The URL is **proposed until the first deployment succeeds**. Successful benchmark
-workflow completions on `dev` refresh it; relevant merged generator/workflow
-changes also refresh it. Manual dispatch rebuilds from persistent archives and
-does not restart a benchmark. GitHub image caching can delay README refreshes.
+Each benchmark workflow completion on `dev` refreshes the site, including failed
+runs with archived partial statistics. Failures before archival remain visible
+in Actions; they do not erase the last completed full result. Relevant merged
+generator/workflow changes also refresh it. Manual dispatch rebuilds from
+persistent archives and does not restart a benchmark. GitHub caching can delay
+visible updates.
 To stop future deployments, set `NFV_BENCH_PAGES_ENABLED=false`; the last deployed
 card remains available until an administrator disables the site.
