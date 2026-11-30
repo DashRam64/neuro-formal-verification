@@ -44,12 +44,22 @@ jobs:
           echo "5194e76aeff7d4bccc2351abe4b9229b3fca97297ffe685c973211987386db19  $RUNNER_TEMP/cbmc.deb" | sha256sum --check
           sudo apt-get update -qq
           sudo apt-get install -y "$RUNNER_TEMP/cbmc.deb"
+      - name: Install pinned Lean
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error \
+            https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst \
+            --output "$RUNNER_TEMP/lean.tar.zst"
+          echo "6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe  $RUNNER_TEMP/lean.tar.zst" | sha256sum --check
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP/nfv-verifier"
+          echo "$RUNNER_TEMP/nfv-verifier/lean-4.19.0-linux/bin" >> "$GITHUB_PATH"
       - name: Install core and prototype packages
         run: python -m pip install -e '.[inference]' -e ./workflow
       - name: Run deterministic tests with the real verifier
         run: |
           dafny --version
           cbmc --version
+          lean --version
           python -m nfv.backends.cbmc --selftest
           python -m unittest discover -s tests -v
           python -m unittest discover -s workflow/tests -v

@@ -1,0 +1,303 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+import asyncio
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from nfv.agent import lean_proof, translate
+from nfv.backends import lean
+from nfv.backends.dafny import Outcome
+from nfv.backends.registry import get
+from nfv.shared.config import LEAN_PATH
+from nfv.shared.copilot_client import LLMResponse
+
+
+SOURCE = "def f(n):\n    return n\n"
+MODEL = """-- synth: bundled standard library
+import Std
+-- src: source.py:1 | def f(n):
+def f (n : Int) : Int :=
+-- src: source.py:2 | return n
+  n
+-- synth: complete property
+def nfv_goal : Prop := forall n : Int, f n = n
+"""
+BAD = MODEL.replace("f n = n", "f n > n")
+
+
+def message(data, severity="information"):
+    return json.dumps({"severity": severity, "data": data}) + "\n"
+
+
+def checked(outcome=Outcome.VERIFICATION_FAILED):
+    return lean.LeanResult(outcome, 1, "", "", 0.01, "unbounded",
+                           ["unsolved goals"] if outcome is not Outcome.VERIFIED else [])
+
+
+class LeanBackendTests(unittest.TestCase):
+    def test_translation_uses_lean_and_preserves_source(self):
+        backend = get("lean")
+        self.assertEqual(translate.target_name(backend), "Lean 4")
+        self.assertIn("def nfv_goal : Prop", translate.render_system(backend))
+        from nfv.agent import provenance
+        self.assertTrue(provenance.check(MODEL, SOURCE, comment="--").ok)
+        self.assertTrue(backend.integrity_check(MODEL, "f").ok)
+        with self.assertRaises(ValueError):
+            backend.run(MODEL, mode="bounded")
+        with self.assertRaises(ValueError):
+            backend.run(MODEL, unroll=5)
+
+    def test_model_and_proof_bypasses_are_rejected(self):
+        for bypass in (
+            "axiom magic : False", "def g : Int := sorry",
+            "partial def g : Int := g", "import Mathlib",
+            "set_option debug.skipKernelTC true", "#eval IO.println \"hello\"",
+            "elab \"cheat\" : tactic => pure ()", "namespace Hidden",
+            'local notation "nfv_goal" => True', "prelude",
+            'macro_rules | `(nfv_goal) => `(True)',
+            "opaque g : Int", "@[implemented_by g] def h : Int := 1",
+            "def unrelated (n : Int) : Int := f n",
+        ):
+            with self.subTest(bypass=bypass):
+                self.assertFalse(lean.check_model(MODEL + bypass, "f").ok)
+        for tactics in (
+            "sorry", "admit", "native_decide", "run_tac pure ()",
+            "exact True.intro\ntheorem another : True := by trivial",
+        ):
+            with self.subTest(tactics=tactics), self.assertRaises(ValueError):
+                lean_proof.install_proof(MODEL, tactics)
+
+    def test_proof_installation_freezes_every_definition_and_goal(self):
+        for refutation in (False, True):
+            candidate = lean_proof.install_proof(
+                MODEL, "intro n\nrfl", refutation=refutation)
+            self.assertTrue(candidate.startswith(MODEL.rstrip() + "\n\n"))
+            goal = "Not nfv_goal" if refutation else "nfv_goal"
+            self.assertIn(f"theorem nfv_proof : {goal} := by\n", candidate)
+
+    def test_literals_do_not_hide_commands_or_trigger_false_rejections(self):
+        hidden = """def left : Char := '"'
+set_option debug.skipKernelTC true
+def right : Char := '"'
+"""
+        self.assertTrue(lean.source_issues(hidden))
+        self.assertFalse(lean.source_issues(
+            """def text : String := "sorry -- #eval"\ndef quote : Char := '"'\n"""))
+
+    def test_run_refuses_proofs_of_a_different_property(self):
+        for declaration in (
+            "def nfv_proof : Nat := 0",
+            "theorem nfv_proof : True := by\n  trivial",
+            "theorem nfv_proof (h : nfv_goal) : nfv_goal := by\n  exact h",
+        ):
+            self.assertIs(lean.run_lean(MODEL + declaration).outcome, Outcome.TYPE_ERROR)
+
+    def test_axiom_inspection_is_fail_closed(self):
+        proof = lean_proof.install_proof(MODEL, "intro n\nrfl")
+        for output, expected in (
+            (message("'nfv_proof' does not depend on any axioms"), Outcome.VERIFIED),
+            (message("'nfv_proof' depends on axioms: [propext, Classical.choice, Quot.sound]"),
+             Outcome.VERIFIED),
+            (message("'nfv_proof' depends on axioms: [sorryAx]"), Outcome.TYPE_ERROR),
+            (message("'nfv_proof' depends on axioms: [Lean.ofReduceBool]"), Outcome.TYPE_ERROR),
+            ("", Outcome.TOOL_ERROR),
+            ("not JSON\n", Outcome.TOOL_ERROR),
+            (message("'nfv_proof' depends on axioms: ???"), Outcome.TOOL_ERROR),
+        ):
+            with self.subTest(output=output):
+                proc = subprocess.CompletedProcess([], 0, output, "")
+                with patch.object(lean, "LEAN_PATH", "lean"):
+                    with patch.object(lean.subprocess, "run", return_value=proc):
+                        self.assertIs(lean.run_lean(proof).outcome, expected)
+
+    def test_errors_timeouts_and_launch_failures_do_not_verify(self):
+        proof = lean_proof.install_proof(MODEL, "intro n\nrfl")
+        with patch.object(lean, "LEAN_PATH", "lean"):
+            proc = subprocess.CompletedProcess([], 1, message("unsolved goals", "error"), "")
+            with patch.object(lean.subprocess, "run", return_value=proc):
+                self.assertIs(lean.run_lean(proof).outcome, Outcome.VERIFICATION_FAILED)
+                self.assertIs(lean.type_check(MODEL).outcome, Outcome.TYPE_ERROR)
+            for error, outcome in (
+                (subprocess.TimeoutExpired("lean", 1), Outcome.TIMEOUT),
+                (OSError("broken executable"), Outcome.TOOL_ERROR),
+            ):
+                with self.subTest(error=error):
+                    with patch.object(lean.subprocess, "run", side_effect=error):
+                        self.assertIs(lean.run_lean(proof).outcome, outcome)
+        with patch.object(lean, "LEAN_PATH", None), self.assertRaisesRegex(
+                RuntimeError, "NFV_LEAN_PATH"):
+            lean.type_check(MODEL)
+
+    def test_verifier_invocation_retains_diagnostics_and_cleans_scratch(self):
+        paths = []
+
+        def invoke(cmd, **kwargs):
+            path = Path(cmd[-1])
+            paths.append(path)
+            self.assertEqual(cmd[:2], ["lean", "--json"])
+            self.assertEqual(kwargs["cwd"], path.parent)
+            self.assertIn("#print axioms nfv_proof", path.read_text(encoding="utf-8"))
+            return subprocess.CompletedProcess(
+                cmd, 0, message("'nfv_proof' does not depend on any axioms"), "")
+
+        with patch.object(lean, "LEAN_PATH", "lean"):
+            with patch.object(lean.subprocess, "run", side_effect=invoke):
+                result = lean.run_lean(lean_proof.install_proof(MODEL, "intro n\nrfl"))
+        self.assertIs(result.outcome, Outcome.VERIFIED)
+        self.assertFalse(paths[0].parent.exists())
+        self.assertFalse(result.is_cex)
+
+
+class LeanAgentTests(unittest.IsolatedAsyncioTestCase):
+    async def test_proof_search_keeps_model_frozen_and_checks_repairs(self):
+        chat = SimpleNamespace(ask=AsyncMock(return_value=LLMResponse(
+            "```lean\nintro n\nrfl\n```", "test-model", 0)))
+        candidates = []
+
+        def verify(source, **kwargs):
+            candidates.append(source)
+            self.assertTrue(source.startswith(MODEL.rstrip() + "\n\n"))
+            return checked(Outcome.VERIFIED if len(candidates) == 2
+                           else Outcome.VERIFICATION_FAILED)
+
+        with patch.object(lean, "run_lean", side_effect=verify):
+            result = await lean_proof.prove(chat, MODEL, "f", max_rounds=1)
+        self.assertTrue(result.proved)
+        self.assertEqual(result.rounds, 1)
+        self.assertEqual(len(candidates), 2)
+
+    async def test_rewriting_model_or_adding_assumptions_is_not_checked(self):
+        chat = SimpleNamespace(ask=AsyncMock(return_value=LLMResponse(
+            f"```lean\n{MODEL.replace('  n', '  n + 1')}```", "test-model", 0)))
+        with patch.object(lean, "run_lean", return_value=checked()) as verifier:
+            result = await lean_proof.prove(chat, MODEL, "f", max_rounds=1)
+        self.assertFalse(result.proved)
+        self.assertEqual(verifier.call_count, 1)
+        self.assertTrue(result.rejected_rounds)
+
+    async def test_tool_failure_stops_inference(self):
+        chat = SimpleNamespace(ask=AsyncMock())
+        with patch.object(lean, "run_lean", return_value=checked(Outcome.TOOL_ERROR)):
+            with self.assertRaisesRegex(RuntimeError, "Lean verifier failed"):
+                await lean_proof.prove(chat, MODEL, "f")
+        chat.ask.assert_not_awaited()
+
+    async def test_runner_selects_lean_without_dafny_artifact_names(self):
+        from nfv import run
+
+        args = SimpleNamespace(
+            backend="lean", model="test-model", phase="refute",
+            attempts=1, max_syntax_rounds=1, llm_timeout=30,
+            max_proof_rounds=0, verify_budget=10, verify_timeout=10,
+            abduce=False, no_phase0b=False)
+        translated = translate.TranslationResult(True, BAD, 1)
+        chat = SimpleNamespace(ask=AsyncMock())
+        with patch.object(Path, "exists", return_value=True):
+            with patch.object(translate, "translate", AsyncMock(return_value=translated)):
+                with patch.object(lean, "run_lean", return_value=checked(Outcome.VERIFIED)):
+                    result = await run.run_entry(chat, {
+                        "entry_id": "sample", "entry_point": "f", "label": "incorrect",
+                    }, args)
+        self.assertEqual(result["prediction"], "incorrect")
+        self.assertIn("final_lean", result)
+        self.assertNotIn("final_dafny", result)
+        self.assertIn("theorem nfv_proof : Not nfv_goal", result["final_lean"])
+
+    async def test_cli_rejects_unsupported_modes_before_inference(self):
+        from contextlib import redirect_stdout
+        import io
+        from nfv import run
+        for phase, option in (("both", ""), ("bounded", ""), ("unbounded", "abduce"),
+                              ("refute", "oracle_witness")):
+            args = SimpleNamespace(
+                backend="lean", phase=phase, abduce=option == "abduce",
+                precondition_rescue=False, oracle_witness=option == "oracle_witness",
+                no_phase0b=False)
+            with self.subTest(phase=phase, option=option), redirect_stdout(io.StringIO()):
+                self.assertEqual(await run.main_async(args), 2)
+
+    async def test_cli_requires_lean_before_loading_inputs_or_calling_model(self):
+        from contextlib import redirect_stdout
+        import io
+        from nfv import run
+        args = SimpleNamespace(
+            backend="lean", phase="unbounded", abduce=False,
+            precondition_rescue=False, oracle_witness=False,
+            no_phase0b=False, report_only=False)
+        with patch.object(lean, "LEAN_PATH", None), redirect_stdout(io.StringIO()):
+            self.assertEqual(await run.main_async(args), 2)
+
+
+@unittest.skipUnless(LEAN_PATH, "Lean 4 not installed")
+class RealLeanTests(unittest.TestCase):
+    def test_model_elaborates_without_any_proof_placeholder(self):
+        self.assertIs(lean.type_check(MODEL).outcome, Outcome.VERIFIED)
+        self.assertIs(lean.type_check(BAD).outcome, Outcome.VERIFIED)
+        malformed = MODEL.replace("  n\n", "  undefined_name\n")
+        self.assertIs(lean.type_check(malformed).outcome, Outcome.TYPE_ERROR)
+
+    def test_verification_refutation_and_inconclusive_failure(self):
+        good = lean.run_lean(lean_proof.install_proof(MODEL, "intro n\nrfl"))
+        self.assertIs(good.outcome, Outcome.VERIFIED, good.to_dict())
+        failed = lean.run_lean(lean_proof.install_proof(BAD, "intro n\nomega"))
+        self.assertIs(failed.outcome, Outcome.VERIFICATION_FAILED, failed.to_dict())
+        refuted = lean.run_lean(lean_proof.install_proof(
+            BAD, "intro h\nhave bad := h 0\nsimp [f] at bad", refutation=True))
+        self.assertIs(refuted.outcome, Outcome.VERIFIED, refuted.to_dict())
+        not_refuted = lean.run_lean(lean_proof.install_proof(
+            MODEL, "intro h\nhave bad := h 0\nsimp [f] at bad", refutation=True))
+        self.assertIs(not_refuted.outcome, Outcome.VERIFICATION_FAILED)
+
+    def test_false_goal_proof_and_empty_input_domain_cannot_refute(self):
+        vacuous = MODEL.replace("f n = n", "n < n -> f n > n")
+        result = lean.run_lean(lean_proof.install_proof(
+            vacuous, "intro h\nhave bad := h 0\nsimp [f] at bad", refutation=True))
+        self.assertIs(result.outcome, Outcome.VERIFICATION_FAILED)
+
+    def test_checked_agent_round_trip_without_inference(self):
+        chat = SimpleNamespace(ask=AsyncMock(return_value=LLMResponse(
+            "```lean\nintro h\nhave bad := h 0\nsimp [f] at bad\n```", "test-model", 0)))
+        proof = asyncio.run(lean_proof.prove(
+            chat, BAD, "f", refutation=True, max_rounds=1,
+            verify_budget_s=30, verify_timeout=15))
+        self.assertTrue(proof.proved, proof)
+        self.assertTrue(proof.model.startswith(BAD.rstrip() + "\n\n"))
+
+    def test_translation_and_runner_round_trip_without_inference(self):
+        from nfv import run
+        args = SimpleNamespace(
+            backend="lean", model="test-model", phase="unbounded",
+            attempts=1, max_syntax_rounds=1, llm_timeout=30,
+            max_proof_rounds=1, verify_budget=30, verify_timeout=15,
+            abduce=False, no_phase0b=False)
+        chat = SimpleNamespace(ask=AsyncMock(side_effect=[
+            LLMResponse(f"```lean\n{MODEL}```", "test-model", 0),
+            LLMResponse("```lean\nintro n\nrfl\n```", "test-model", 0),
+        ]))
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
+            folder = Path(tmp) / "sample"
+            folder.mkdir()
+            (folder / "source.py").write_text(SOURCE, encoding="utf-8")
+            with patch.object(run, "WORK", Path(tmp)):
+                result = asyncio.run(run.run_entry(chat, {
+                    "entry_id": "sample", "entry_point": "f", "label": "correct",
+                    "postcondition": "assert return_value == n",
+                }, args))
+        self.assertTrue(result["translation_ok"], result)
+        self.assertEqual(result["prediction"], "correct", result)
+        self.assertEqual(
+            result["freeze_hash"],
+            hashlib.sha256(result["model_lean"].encode("utf-8")).hexdigest())
+        self.assertTrue(result["final_lean"].startswith(
+            result["model_lean"].rstrip() + "\n\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()

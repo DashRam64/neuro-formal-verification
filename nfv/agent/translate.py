@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import hashlib
 import json
 import re
 from dataclasses import dataclass, field
@@ -192,13 +193,18 @@ def render_system(backend) -> str:
                      ("{fence}", backend.lang),
                      ("{c}", backend.comment)):
         out = out.replace(key, val)
+    if backend.lang == "lean":
+        out = out.replace(
+            "loops stay loops, branches stay branches, early\n  returns stay early returns.",
+            "loops become recursive state transitions, branches stay branches,\n"
+            "  early returns preserve their control flow.")
     return out
 
 
 # Keyed on backend.lang, NOT backend.name: keying on the arm name meant every
 # new arm had to be registered here too, and forgetting silently turned into
 # `translation error: KeyError` for the whole run (caught on dafny-theory-total).
-_LANG_NAME = {"dafny": "Dafny", "c": "C"}
+_LANG_NAME = {"dafny": "Dafny", "c": "C", "lean": "Lean 4"}
 
 
 def target_name(backend) -> str:
@@ -322,6 +328,8 @@ async def translate(
         # type-checker is a blocking subprocess and would otherwise stall every
         # other entry running on this loop.
         tc = await asyncio.to_thread(bk.type_check, model_text)
+        if bk.lang == "lean" and tc.outcome is dafny.Outcome.TOOL_ERROR:
+            raise RuntimeError("Lean type checker failed: " + (tc.stderr or "; ".join(tc.errors)))
         if tc.outcome is dafny.Outcome.VERIFIED:
             break
         if round_i == max_rounds:
@@ -368,7 +376,9 @@ async def translate(
 
     return TranslationResult(
         True, model_text, round_i, "ok",
-        freeze_hash=integrity.freeze_hash(model_text, bk.comment),
+        freeze_hash=(hashlib.sha256(model_text.encode("utf-8")).hexdigest()
+                     if bk.lang == "lean"
+                     else integrity.freeze_hash(model_text, bk.comment)),
         provenance_issues=list(prov.violations),
         integrity_issues=list(integ.violations) + theory_issues,
         synth_lines=prov.synth_count, transcript=transcript,

@@ -13,7 +13,7 @@ benchmark runs spend credits and require explicit authorization.
 
 | Path | Purpose |
 |---|---|
-| `nfv/` | Core implementation: agents, Dafny/CBMC backends, shared config and Copilot client |
+| `nfv/` | Core implementation: agents, Dafny/CBMC/Lean backends, shared config and Copilot client |
 | `paper/` | Paper artifact (arXiv:2608.21516): dataset, retained results, smoke replay |
 | `paper/data/nl2post_safe.json` | Main dataset; `paper/results/*.jsonl` are the retained paper runs, indexed by `paper/manifest.json` and `paper/provenance/` |
 | `tests/` | Core and artifact tests |
@@ -42,6 +42,12 @@ Tests needing Dafny skip when it is absent. CI pins Dafny 4.11.0 (SHA-256
 `a46a9ff7…`) and its bundled Z3 4.12.1; `NFV_DAFNY_PATH` and `NFV_Z3_PATH`
 override discovery (`nfv/shared/config.py`). Workflow tests write scratch files
 under `workflow/tests/.general-scratch/`; never commit them.
+Core Lean tests use Lean 4.19.0, discovered on `PATH` or via `NFV_LEAN_PATH`.
+Lean translations contain definitions and `nfv_goal : Prop` without proof
+holes. Freeze the entire model, not just provenance-tagged lines; append only
+a separate proof of the whole goal or its negation, and inspect its kernel
+axiom dependencies. Do not route Lean through the Dafny-specific repair or
+refutation transformations. The PR reviewer and nightly benchmark remain Dafny-only.
 
 ## Invariants
 

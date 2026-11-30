@@ -53,6 +53,37 @@ of correctness.
 Verification likewise applies to the translated model under its assumptions,
 not automatically to the source code.
 
+## Lean backend
+
+The core runner supports **Lean 4** alongside Dafny and CBMC. Install Lean
+(4.19.0 is tested), put `lean` on `PATH`, or set `NFV_LEAN_PATH` to its executable.
+Install the core inference dependency with `python -m pip install ".[inference]"`,
+then materialize the benchmark sources with `python -m paper.prepare`.
+
+These commands make billable model calls; use an approved model and fresh
+output files:
+
+```text
+python -m nfv.run --backend lean --phase unbounded --model MODEL --limit 1 --out paper/new-results/lean-verify.jsonl --no-log
+python -m nfv.run --backend lean --phase refute --model MODEL --limit 1 --out paper/new-results/lean-refute.jsonl --no-log
+```
+
+Translation produces provenance-tagged Lean definitions and a single whole
+`nfv_goal : Prop`, without proof placeholders. Proof search appends a separate
+theorem to the frozen model, proving either `nfv_goal` or `Not nfv_goal`.
+The latter establishes a model refutation, not a source execution trace.
+Lean kernel checking and proof-axiom inspection determine acceptance; `sorry`,
+extra axioms, unsafe/partial definitions and `native_decide` are rejected.
+Only bundled `Std` imports and its standard logical axioms are supported, not
+Mathlib or custom elaborators. Models that cannot faithfully express source
+semantics or termination remain unresolved; failed proofs abstain.
+
+Lean has no bounded mode, precondition rescue, abduction or oracle-witness
+ablation. `--attempts`, syntax/proof rounds and verifier budgets bound search.
+Results retain the frozen model, final proof and diagnostics in `model_lean`,
+`final_lean` and their transcripts. The paper's retained results and the
+Dafny-only PR reviewer and nightly benchmark are unchanged.
+
 ## Citation
 
 If you use this work, please cite the [NFV paper](https://arxiv.org/abs/2608.21516):

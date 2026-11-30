@@ -139,6 +139,7 @@ _MSVC_ENV_CACHE: object = _UNSET
 Z3_PATH = find_z3()
 DAFNY_PATH = os.environ.get("NFV_DAFNY_PATH") or find_tool("dafny")
 CBMC_PATH = find_cbmc()
+LEAN_PATH = os.environ.get("NFV_LEAN_PATH") or shutil.which("lean")
 
 
 def _version(cmd: list[str]) -> str:
@@ -169,6 +170,11 @@ def check_toolchain(verbose: bool = True) -> bool:
         rows.append(("cbmc", CBMC_PATH, _version([CBMC_PATH, "--version"])))
     else:
         rows.append(("cbmc", "not found (optional for Dafny)", ""))
+
+    if LEAN_PATH:
+        rows.append(("lean", LEAN_PATH, _version([LEAN_PATH, "--version"])))
+    else:
+        rows.append(("lean", "not found (optional for Dafny/CBMC)", ""))
 
     if verbose:
         for name, path, ver in rows:
