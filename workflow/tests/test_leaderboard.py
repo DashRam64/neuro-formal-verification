@@ -173,6 +173,8 @@ class LeaderboardTests(unittest.TestCase):
         for label in ("Verified", "Refuted", "Abstain", "AI credits"):
             self.assertNotIn(f'<th scope="col">{label}</th>', html)
         self.assertIn('<section id="history"><details><summary>', html)
+        self.assertIn('<section id="submit"><details><summary>', html)
+        self.assertNotIn('<a href="#submit">', html)
         self.assertNotIn("<details open", html)
         summary.pop("ai_credits")
         row = self.data([(summary, url)])["leaderboard"][0]
@@ -194,7 +196,9 @@ class LeaderboardTests(unittest.TestCase):
         for text in ("Submit a new tool", "source-correctness", "strengthened-domain",
                      "no automatic external-tool ingestion", "artifacts expire", "not best-of"):
             self.assertIn(text, html)
-        self.assertIn(f"https://github.com/{REPO}/issues/new?template=benchmark-tool.yml", page.links)
+        self.assertIn(f"https://github.com/{REPO}/blob/dev/paper/LEADERBOARD.md", page.links)
+        self.assertNotIn("Register your tool", html)
+        self.assertTrue(all("/issues/new" not in url for url in page.links))
         self.assertIn("leaderboard.json", page.links)
 
     def test_site_cli_reuses_archive_and_preserves_badge_without_inference_or_publication(self):

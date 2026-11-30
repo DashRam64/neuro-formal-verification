@@ -51,7 +51,12 @@ than one; see [maintainer operations](../workflow/MAINTAINER.md#nightly-nfv-micr
 
 ## Submit a new tool
 
-1. [Register your tool](https://github.com/microsoft/neuro-formal-verification/issues/new?template=benchmark-tool.yml).
+No registration is needed to read this guide or explore the benchmark.
+When ready to discuss an integration, you can optionally
+[open a tool proposal](https://github.com/microsoft/neuro-formal-verification/issues/new?template=benchmark-tool.yml)
+(creating a GitHub issue requires sign-in).
+
+1. Describe your tool.
    Supply its repository, license, immutable commit and container digest if
    applicable, installation instructions, reproducible adapter command, formal
    backend/version, model and prompts, resource limits and evidence location.

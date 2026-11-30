@@ -204,7 +204,7 @@ summary {{ cursor: pointer; }}
 <header><h1>nfv-micro-bench leaderboard</h1>
 <p>206 Python programs, their docstrings and complete supplied postconditions.</p>
 <nav>{link(home, "Repository")} <a href="#leaderboard">Leaderboard</a>
-<a href="#history">Run history</a> <a href="#submit">Submit a tool</a>
+<a href="#history">Run history</a>
 <a href="leaderboard.json">Download JSON</a></nav></header>
 <main><p>{latest_text}</p>
 <p class="notice"><strong>Prototype: native Dafny, model-conditional track.</strong>
@@ -240,9 +240,10 @@ Archived statistics persist, but Actions evidence artifacts expire. An expired e
 The site refreshes after the nightly Actions workflow completes, without rerunning inference.
 Failures before statistics publication remain visible in {link(home + "/actions/workflows/nfv-micro-bench.yml", "Actions")}.</p>
 {table(data["history"])}</details></section>
-<section id="submit"><h2>Submit a new tool</h2>
-<ol><li>{link(home + "/issues/new?template=benchmark-tool.yml", "Register your tool")}:
-include its repository, license, immutable release/container digest, Dafny or Lean version,
+<section id="submit"><details><summary>Submit a new tool</summary>
+<p>Interested in contributing a tool? The {link(guide, "public submission guide")}
+describes the proposed process; no registration is needed to read it.</p>
+<ol><li>Describe the tool: include its repository, license, immutable release/container digest, Dafny or Lean version,
 model/configuration, resource limits and a reproducible adapter command.</li>
 <li>Run the frozen 206-entry benchmark on your infrastructure, withholding inherited labels,
 reference/mutant identities and pair information from inference. Return one
@@ -257,7 +258,7 @@ Original-domain and strengthened-domain submissions must be identified separatel
 a restricted-domain verification is not a full-domain proof.
 Every source line needs a mapping or explicit non-executable classification.
 Mappings establish provenance, not semantic equivalence.
-See the {link(guide, "submission protocol and artifact layout")}.</p></section></main>
+See the {link(guide, "submission protocol and artifact layout")}.</p></details></section></main>
 <footer><p>Generated deterministically from validated, Actions-owned benchmark archives.
 No inference, source execution or proof execution occurs during site generation.</p></footer>
 </body></html>
