@@ -51,6 +51,16 @@ refutation. Higher full-sweep concurrency (24/12 respectively) bounds wall time
 without changing per-entry proof budgets. These small, stochastic,
 benchmark-specific measurements do not establish a general optimum.
 
+The first tuned full run
+[46510387590](https://github.com/microsoft/neuro-formal-verification/actions/runs/46510387590)
+is retained as **partial**, with the original unsuccessful job status. It saved
+79 verification and 190 refutation records before model-response timeouts.
+It contains 69 verification proofs (two label disagreements) and 86 refutations
+(eight label disagreements); unevaluated entries still count as abstentions.
+Recovery preserves these records byte-for-byte, evaluates only missing entries,
+reduces concurrency to 16/8 and raises the response timeout to 1200 seconds.
+The recovery configuration records both revisions and both budget sets.
+
 The source dataset remains in [`paper/data`](../../paper/data) with its
 [data license](../../paper/DATA_LICENSE.md), [provenance](../../paper/DATA_PROVENANCE.md)
 and [upstream notices](../../paper/licenses). Those terms also apply to source

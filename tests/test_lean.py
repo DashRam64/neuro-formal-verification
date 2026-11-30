@@ -317,6 +317,40 @@ class LeanAgentTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(lean, "LEAN_PATH", None), redirect_stdout(io.StringIO()):
             self.assertEqual(await run.main_async(args), 2)
 
+    async def test_entry_timeout_preserves_other_results_and_run_still_fails(self):
+        from contextlib import redirect_stdout
+        import io
+        from nfv import run
+
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
+            data = Path(tmp) / "data.json"
+            out = Path(tmp) / "results.jsonl"
+            data.write_text(json.dumps({"entries": [
+                {"entry_id": "timeout"}, {"entry_id": "completed"},
+            ]}), encoding="utf-8")
+            args = SimpleNamespace(
+                backend="lean", phase="unbounded", model="test-model",
+                abduce=False, no_phase0b=False, report_only=False,
+                data=str(data), subset=None, label=None, only=None,
+                exclude_trivial=False, oracle_witness=False, sample=None,
+                limit=None, out=str(out), resume=False, concurrency=2, allow_emu=False)
+
+            async def entry_runner(chat, entry, args):
+                if entry["entry_id"] == "timeout":
+                    raise TimeoutError("model-response timeout")
+                await asyncio.sleep(0.01)
+                return {**entry, "label": "correct", "prediction": "correct",
+                        "phase_reached": "unbounded", "reason": "kernel-checked"}
+
+            with patch.object(lean, "LEAN_PATH", "lean"), redirect_stdout(io.StringIO()):
+                with patch.object(run, "CopilotChat", return_value=AsyncMock()):
+                    with patch.object(run, "run_entry_lean", side_effect=entry_runner):
+                        with self.assertRaises(ExceptionGroup) as raised:
+                            await run.main_async(args)
+            self.assertIsInstance(raised.exception.exceptions[0], TimeoutError)
+            saved = [json.loads(line) for line in out.read_text().splitlines()]
+            self.assertEqual([record["entry_id"] for record in saved], ["completed"])
+
 
 @unittest.skipUnless(LEAN_PATH, "Lean 4 not installed")
 class RealLeanTests(unittest.TestCase):

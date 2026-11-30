@@ -25,6 +25,10 @@ on:
         description: Concurrent entries per phase (1-24)
         type: number
         default: 4
+      llm_timeout:
+        description: Per-response timeout in seconds (1-3600)
+        type: number
+        default: 600
 
 permissions:
   contents: read
@@ -48,6 +52,7 @@ jobs:
       NFV_ENTRIES: ${{ inputs.entries }}
       NFV_PROFILE: ${{ inputs.profile }}
       NFV_CONCURRENCY: ${{ inputs.concurrency }}
+      NFV_LLM_TIMEOUT: ${{ inputs.llm_timeout }}
     steps:
       - name: Require explicit manual inputs and personal billing
         env:
@@ -83,7 +88,7 @@ jobs:
             --dataset paper/data/nl2post_safe.json --out .nfv-work/lean-benchmark \
             --entries "$NFV_ENTRIES" --phase "$NFV_PHASE" \
             --model "$NFV_MODEL" --revision "$GITHUB_SHA" --profile "$NFV_PROFILE" \
-            --concurrency "$NFV_CONCURRENCY"
+            --concurrency "$NFV_CONCURRENCY" --llm-timeout "$NFV_LLM_TIMEOUT"
           lean --version > .nfv-work/lean-benchmark/lean-version.txt
           cp paper/DATA_LICENSE.md .nfv-work/lean-benchmark/DATA_LICENSE.md
           cp -r paper/licenses .nfv-work/lean-benchmark/licenses

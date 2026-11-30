@@ -35,7 +35,8 @@ def _write_json(path: Path, value: dict) -> None:
 
 def prepare(dataset: Path, out: Path, *, entries: int, phase: str,
             model: str, revision: str, profile: str = "standard",
-            concurrency: int | None = None) -> dict:
+            concurrency: int | None = None,
+            llm_timeout: int | None = None) -> dict:
     if entries not in (5, 10, 206) or phase not in ("unbounded", "refute"):
         raise ValueError("choose 5, 10 or 206 entries and unbounded or refute")
     if not model.strip() or not re.fullmatch(r"[0-9a-f]{40}", revision):
@@ -44,6 +45,8 @@ def prepare(dataset: Path, out: Path, *, entries: int, phase: str,
         raise ValueError("unknown Lean budget profile")
     if concurrency is not None and not 1 <= concurrency <= 24:
         raise ValueError("Lean concurrency must be between 1 and 24")
+    if llm_timeout is not None and not 1 <= llm_timeout <= 3600:
+        raise ValueError("Lean model-response timeout must be between 1 and 3600")
     data = dataset.read_bytes()
     cases = json.loads(data)["entries"]
     if len(cases) != 206:
@@ -76,13 +79,15 @@ def prepare(dataset: Path, out: Path, *, entries: int, phase: str,
     }
     if concurrency is not None:
         config["budgets"]["concurrency"] = concurrency
+    if llm_timeout is not None:
+        config["budgets"]["llm_timeout"] = llm_timeout
     out.mkdir(parents=True, exist_ok=True)
     (out / "inputs.json").write_bytes(inputs)
     _write_json(out / "config.json", config)
     return config
 
 
-def evaluate(out: Path) -> int:
+def evaluate(out: Path, *, resume: bool = False) -> int:
     config = json.loads((out / "config.json").read_text(encoding="utf-8"))
     inputs = out / "inputs.json"
     if hashlib.sha256(inputs.read_bytes()).hexdigest() != config["inputs_sha256"]:
@@ -94,6 +99,11 @@ def evaluate(out: Path) -> int:
         "--phase", config["phase"], "--model", config["model"],
         "--data", str(inputs), "--out", str(out / "results.jsonl"), "--no-log",
     ]
+    if resume:
+        if not (out / "results.jsonl").exists():
+            raise ValueError("resume requires saved results")
+        summarize(out, succeeded=False)
+        command.append("--resume")
     for key in PROFILES["standard"]:
         value = config["budgets"][key]
         if not isinstance(value, int) or value <= 0:
@@ -181,8 +191,10 @@ def main() -> int:
     prep.add_argument("--revision", required=True)
     prep.add_argument("--profile", choices=PROFILES, default="standard")
     prep.add_argument("--concurrency", type=int)
+    prep.add_argument("--llm-timeout", type=int)
     run = commands.add_parser("evaluate")
     run.add_argument("--out", type=Path, required=True)
+    run.add_argument("--resume", action="store_true")
     score = commands.add_parser("summarize")
     score.add_argument("--out", type=Path, required=True)
     score.add_argument("--succeeded", choices=("true", "false"), required=True)
@@ -190,10 +202,10 @@ def main() -> int:
     if args.command == "prepare":
         prepare(args.dataset, args.out, entries=args.entries, phase=args.phase,
                 model=args.model, revision=args.revision, profile=args.profile,
-                concurrency=args.concurrency)
+                concurrency=args.concurrency, llm_timeout=args.llm_timeout)
         return 0
     if args.command == "evaluate":
-        return evaluate(args.out)
+        return evaluate(args.out, resume=args.resume)
     result = summarize(args.out, succeeded=args.succeeded == "true")
     return 0 if result["completed"] else 1
 

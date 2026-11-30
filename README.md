@@ -107,6 +107,11 @@ syntax rounds, five proof rounds and a 60-second cumulative verifier budget.
 a 300-second verifier budget per attempt. Both default to concurrency four
 (dispatch input `concurrency=1` through `24`) and a 120-second per-check timeout.
 All budgets are frozen in the run configuration.
+`llm_timeout` bounds each model response (600 seconds by default, up to 3600);
+it is separate from Lean's cumulative verifier budget. A failed Lean entry
+leaves the run unsuccessful without cancelling other entries. Saved, validated
+JSONL evidence can be continued with `nfv.lean_benchmark evaluate --resume`;
+completed entries are not re-evaluated.
 Dispatching spends inference credits; there is no monetary cap.
 
 Per-phase artifacts retain the selected inputs, model/revision and dataset

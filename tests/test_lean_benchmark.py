@@ -178,6 +178,21 @@ class LeanBenchmarkTests(unittest.TestCase):
                 lean_benchmark.evaluate(self.out)
         runner.assert_not_called()
 
+    def test_resume_validates_prior_evidence_and_passes_explicit_resume_flag(self):
+        self.prepare()
+        self.write_records([self.record(self.selected()[0])])
+        with patch.object(lean_benchmark.subprocess, "run",
+                          return_value=SimpleNamespace(returncode=0)) as runner:
+            self.assertEqual(lean_benchmark.evaluate(self.out, resume=True), 0)
+        self.assertIn("--resume", runner.call_args.args[0])
+        record = self.record(self.selected()[0])
+        record["model"] = "other-model"
+        self.write_records([record])
+        with patch.object(lean_benchmark.subprocess, "run") as runner:
+            with self.assertRaisesRegex(ValueError, "configuration mismatch"):
+                lean_benchmark.evaluate(self.out, resume=True)
+        runner.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1191,7 +1191,12 @@ async def main_async(args: argparse.Namespace) -> int:
                       f"phase={rec['phase_reached']:<11} {rec['reason'][:60]}",
                       flush=True)
 
-            await asyncio.gather(*(worker(e) for e in todo))
+            results = await asyncio.gather(
+                *(worker(e) for e in todo), return_exceptions=bk.lang == "lean")
+            errors = [result for result in results if isinstance(result, BaseException)]
+            if errors:
+                raise BaseExceptionGroup(
+                    "Lean entries failed; completed evidence retained for --resume", errors)
             usage = chat.usage
             account = chat.account
 
