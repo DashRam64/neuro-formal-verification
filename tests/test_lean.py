@@ -277,6 +277,35 @@ class LeanAgentTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(phase=phase, option=option), redirect_stdout(io.StringIO()):
                 self.assertEqual(await run.main_async(args), 2)
 
+    async def test_multiple_attempts_keep_evidence_without_stale_final_proof(self):
+        from nfv import run
+        from nfv.agent.invariant_agent import ProofResult
+
+        args = SimpleNamespace(
+            backend="lean", model="test-model", phase="refute",
+            attempts=2, max_syntax_rounds=3, llm_timeout=30,
+            max_proof_rounds=1, verify_budget=10, verify_timeout=10,
+            abduce=False, no_phase0b=False)
+        translations = [
+            translate.TranslationResult(True, BAD, 1, freeze_hash="first"),
+            translate.TranslationResult(False, "broken", 3, "type check failed"),
+        ]
+        failed_proof = ProofResult(False, BAD, 1, "no proof", transcript=[
+            {"round": 1, "response": "retained failed proof"}])
+        with patch.object(Path, "exists", return_value=True):
+            with patch.object(translate, "translate", AsyncMock(side_effect=translations)):
+                with patch.object(lean_proof, "prove", AsyncMock(return_value=failed_proof)):
+                    result = await run.run_entry_lean(SimpleNamespace(), {
+                        "entry_id": "sample", "entry_point": "f", "label": "incorrect",
+                    }, args)
+        self.assertEqual(result["prediction"], "abstain")
+        self.assertNotIn("final_lean", result)
+        self.assertEqual(result["model_lean"], "broken")
+        self.assertEqual(result["attempt_log"][0]["translation"]["freeze_hash"], "first")
+        self.assertEqual(result["attempt_log"][0]["proof"]["transcript"][0]["response"],
+                         "retained failed proof")
+        self.assertEqual(result["attempt_log"][1]["translation"]["model"], "broken")
+
     async def test_cli_requires_lean_before_loading_inputs_or_calling_model(self):
         from contextlib import redirect_stdout
         import io

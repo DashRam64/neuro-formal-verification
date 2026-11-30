@@ -30,7 +30,7 @@ import asyncio
 import json
 import re
 import time
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from nfv.agent import (c_witness, invariant_agent, library_theory,
@@ -854,6 +854,10 @@ async def run_entry_lean(
         translated = await translate.translate(
             chat, entry, source_path, backend=bk,
             max_rounds=args.max_syntax_rounds, timeout=args.llm_timeout)
+        attempt_record = {"attempt": attempt, "translation": asdict(translated)}
+        for key in ("final_lean", "proof_rounds", "proof_transcript",
+                    "proof_rejected_rounds", "verify_seconds"):
+            rec.pop(key, None)
         rec.update(
             translation_ok=translated.ok, model_lean=translated.model,
             translation_rounds=translated.rounds,
@@ -866,7 +870,8 @@ async def run_entry_lean(
         rec["attempts_used"] = attempt
         if not translated.ok:
             rec["reason"] = translated.reason
-            attempts.append({"attempt": attempt, "outcome": translated.reason})
+            attempt_record["outcome"] = translated.reason
+            attempts.append(attempt_record)
             continue
         refutation = args.phase == "refute"
         rec["phase_reached"] = "refuting" if refutation else "unbounded"
@@ -880,7 +885,8 @@ async def run_entry_lean(
             proof_transcript=proof.transcript,
             proof_rejected_rounds=proof.rejected_rounds,
             verify_seconds=proof.verify_seconds, reason=proof.reason)
-        attempts.append({"attempt": attempt, "outcome": proof.reason})
+        attempt_record.update(outcome=proof.reason, proof=asdict(proof))
+        attempts.append(attempt_record)
         if proof.proved:
             rec["prediction"] = INCORRECT if refutation else CORRECT
             if refutation:
