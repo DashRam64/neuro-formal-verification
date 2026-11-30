@@ -196,7 +196,9 @@ class LeaderboardTests(unittest.TestCase):
         for text in ("Submit a new tool", "source-correctness", "strengthened-domain",
                      "no automatic external-tool ingestion", "artifacts expire", "not best-of"):
             self.assertIn(text, html)
-        self.assertIn(f"https://github.com/{REPO}/issues/new?template=benchmark-tool.yml", page.links)
+        self.assertIn(f"https://github.com/{REPO}/blob/dev/paper/LEADERBOARD.md", page.links)
+        self.assertNotIn("Register your tool", html)
+        self.assertTrue(all("/issues/new" not in url for url in page.links))
         self.assertIn("leaderboard.json", page.links)
 
     def test_site_cli_reuses_archive_and_preserves_badge_without_inference_or_publication(self):

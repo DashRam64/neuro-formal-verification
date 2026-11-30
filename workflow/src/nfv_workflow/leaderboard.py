@@ -241,8 +241,9 @@ The site refreshes after the nightly Actions workflow completes, without rerunni
 Failures before statistics publication remain visible in {link(home + "/actions/workflows/nfv-micro-bench.yml", "Actions")}.</p>
 {table(data["history"])}</details></section>
 <section id="submit"><details><summary>Submit a new tool</summary>
-<ol><li>{link(home + "/issues/new?template=benchmark-tool.yml", "Register your tool")}:
-include its repository, license, immutable release/container digest, Dafny or Lean version,
+<p>Interested in contributing a tool? The {link(guide, "public submission guide")}
+describes the proposed process; no registration is needed to read it.</p>
+<ol><li>Describe the tool: include its repository, license, immutable release/container digest, Dafny or Lean version,
 model/configuration, resource limits and a reproducible adapter command.</li>
 <li>Run the frozen 206-entry benchmark on your infrastructure, withholding inherited labels,
 reference/mutant identities and pair information from inference. Return one
