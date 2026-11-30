@@ -84,6 +84,33 @@ Results retain the frozen model, final proof and diagnostics in `model_lean`,
 `final_lean` and their transcripts. The paper's retained results and the
 Dafny-only PR reviewer and nightly benchmark are unchanged.
 
+### Manual GitHub Actions benchmark
+
+The **NFV manual Lean micro-benchmark** workflow runs only on manual dispatch.
+It uses the selected NFV revision, checksum-pinned Lean 4.19.0, the repository's
+`NFV_MODEL` and `COPILOT_GITHUB_TOKEN` for personal-credit inference. Source
+checkout uses the job-scoped Actions token. No inference runs on pushes or PRs.
+
+After the workflow is merged to the repository's default branch (`dev`):
+
+```text
+gh workflow run nfv-lean-bench.yml --repo microsoft/neuro-formal-verification --ref dev -f entries=206 -f phase=both
+```
+
+Choose `entries=5` for a deterministic random pilot, or `phase=unbounded` /
+`phase=refute` for one phase. `both` runs **two independent sweeps** with separate
+translations, proofs and scores; it is not the nightly verification-first PR
+classifier. Each phase uses one translation attempt, three syntax rounds, five
+proof rounds and concurrency four. Dispatching spends inference credits; there
+is no monetary cap.
+
+Per-phase artifacts retain the selected inputs, model/revision and dataset
+checksums, Lean version, dataset license notices, raw JSONL proof evidence,
+usage logs, `summary.json` and `report.md` for 30 days. Scores also appear in the
+Actions summary. Partial runs stay unsuccessful and count unevaluated
+entries as abstentions in the full selected denominator. Nothing is published
+to the Dafny benchmark dashboard, and no schedule or repository settings change.
+
 ## Citation
 
 If you use this work, please cite the [NFV paper](https://arxiv.org/abs/2608.21516):

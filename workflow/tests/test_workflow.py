@@ -1113,6 +1113,25 @@ class TemplateTests(unittest.TestCase):
     def lock(self):
         return (self.template / "nfv-pr-review.lock.yml").read_text(encoding="utf-8")
 
+    def test_manual_lean_benchmark_never_runs_on_prs_or_nightly_events(self):
+        source = (self.template / "nfv-lean-bench.yml").read_text(encoding="utf-8")
+        triggers = source.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
+        self.assertEqual(re.findall(r"(?m)^  (\w+):$", triggers), ["workflow_dispatch"])
+        self.assertIn("contents: read", source)
+        self.assertIn("copilot-requests: none", source)
+        self.assertNotRegex(source, r"(?m)^\s+[\w-]+:\s*write\s*$")
+        self.assertIn("ref: ${{ github.sha }}", source)
+        self.assertIn("persist-credentials: false", source)
+        self.assertIn("--backend lean --phase", source)
+        self.assertIn("COPILOT_GITHUB_TOKEN is required", source)
+        self.assertIn("NFV_EXPECTED_LOGIN", source)
+        self.assertIn("2>&1 | tee", source)
+        self.assertIn("set -euo pipefail", source)
+        self.assertIn("--succeeded \"$EVALUATION_SUCCEEDED\"", source)
+        self.assertIn("if: always() && steps.prepare.outcome == 'success'", source)
+        self.assertIn("include-hidden-files: true", source)
+        self.assertNotIn("continue-on-error", source)
+
     def test_public_release_checkout_needs_no_release_secret(self):
         for name, count in (("nfv-pr-review", 2), ("nfv-source-context", 1)):
             for suffix in (".md", ".lock.yml"):

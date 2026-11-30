@@ -129,3 +129,7 @@ The independent [micro-benchmark](MAINTAINER.md#nightly-nfv-micro-bench) does no
 run in client repositories; its Discussion dashboard receives append-only
 snapshot comments. Its [README statistics card](MAINTAINER.md#readme-statistics-card-github-pages)
 refreshes from persistent archives through GitHub Pages without per-run commits.
+
+The separate [manual Lean micro-benchmark](../README.md#manual-github-actions-benchmark)
+evaluates the core Lean backend in independent verification/refutation sweeps.
+It does not change this Dafny-only PR reviewer or the nightly benchmark dashboard.
