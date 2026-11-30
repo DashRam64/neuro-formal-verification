@@ -22,15 +22,23 @@ of semantic equivalence.
 Only completed 206-entry runs enter the ranking. Each tool/backend/model uses
 its **latest completed full run**, not its best run or an aggregation across
 attempts. A newer partial run, failed retry or pilot cannot displace that result.
-History retains those runs and each selected attempt's publication link.
+Collapsed run history retains those runs and each selected attempt's publication
+link. Raw verdict counts remain available in the downloadable data and linked
+statistics rather than the leaderboard table.
 
-Ranking uses agreement with inherited labels over all 206 entries, then decisive
-coverage and recency. Decisive accuracy is agreement among non-abstentions;
-it is N/A when none are decisive. Inherited labels are not independently proved
+Ranking uses **F1**, then decisive coverage and recency. For this benchmark,
+**recall = agreement** with inherited labels over all 206 entries and
+**precision = decisive accuracy** (agreement among non-abstentions).
+F1 is their harmonic mean: `2 * precision * recall / (precision + recall)`.
+F1 is zero when no results agree or none are decisive; precision is N/A when
+none are decisive. These are benchmark-specific definitions, not per-class
+precision/recall. Inherited labels are not independently proved
 ground truth; disagreements need investigation. Different NFV commits, models
 and budgets are disclosed, not controlled comparisons. Wall time includes worker
-queueing; recorded AI credits are not an invoice, and missing costs are unavailable,
-not zero. Download `leaderboard.json` from the site for the same selected records.
+queueing. Estimated USD costs convert recorded credits at **100 AIC = $1**;
+they are not an invoice, and missing costs are unavailable, not zero.
+Download `leaderboard.json` for the same selected records, derived metrics,
+estimated USD costs and original accounting.
 
 The nightly Actions workflow runs `gpt-5.6-sol`, `gpt-6.2-sol` and
 `claude-opus-5.5` at **08:17, 09:17 and 10:17 UTC**, respectively. Each run

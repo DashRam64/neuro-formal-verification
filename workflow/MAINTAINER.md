@@ -240,6 +240,9 @@ It publishes `index.html`, `leaderboard.json` and the existing `benchmark.svg`
 in one Pages artifact. Each tool/backend/model's latest completed full run enters
 the ranking, not its best historical run. History includes pilots and partial
 failures, but neither can downgrade completed full results.
+The table ranks by F1 using agreement as recall and decisive accuracy as
+precision. Raw verdict counts stay in the downloadable data; estimated USD
+cost uses 100 AIC per dollar. Older runs are collapsed by default.
 Missing or invalid archived statistics fail the build without deploying.
 It makes no inference calls, needs no PAT, edits no Discussions and pushes no
 repository changes. Archive statistics survive evidence-artifact expiry.

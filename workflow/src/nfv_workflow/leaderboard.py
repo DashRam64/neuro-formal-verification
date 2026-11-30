@@ -20,6 +20,13 @@ from .github import Abstain, repository, sha
 MODELS = ("gpt-5.6-sol", "gpt-6.2-sol", "claude-opus-5.5")
 
 
+def f1_score(summary):
+    precision, recall = summary["answered_accuracy"], summary["accuracy"]
+    if precision is None or precision + recall == 0:
+        return 0.0
+    return 2 * precision * recall / (precision + recall)
+
+
 def validate_record(summary, url, repo, dataset_hash):
     run = summary["run"]
     if (run["repository"] != repo or run["dataset_sha256"] != dataset_hash
@@ -103,14 +110,18 @@ def leaderboard_data(records, repo, dataset_hash):
                run["model"], run["dataset_sha256"])
         configurations.setdefault(key, record)
     ranked = sorted(configurations.values(),
-                    key=lambda item: (-item[0]["accuracy"], -item[0]["coverage"],
+                    key=lambda item: (-f1_score(item[0]), -item[0]["coverage"],
                                       -bench.utc_date(item[0]["publication_run_created_at"]).timestamp(),
                                       -int(item[0]["run"]["run_id"])))
 
     def public(record):
         summary, url = record
         run = summary["run"]
+        credits = summary.get("ai_credits")
+        amount = credits["total"] if credits is not None else None
         return {**{key: value for key, value in summary.items() if key != "rows"},
+                "recall": summary["accuracy"], "precision": summary["answered_accuracy"],
+                "f1": f1_score(summary), "estimated_cost_usd": amount / 100 if amount is not None else None,
                 "statistics_url": url,
                 "tool": run.get("tool", "nfv"), "backend": run.get("backend", "dafny"),
                 "run_url": f"https://github.com/{repo}/actions/runs/{summary['run']['run_id']}",
@@ -121,7 +132,8 @@ def leaderboard_data(records, repo, dataset_hash):
     return {"schema": 1, "repository": repo, "dataset_sha256": dataset_hash, "models": list(MODELS),
             "track": "native-dafny-model-conditional",
             "selection": "Latest completed full run per tool, backend and model; not best-of.",
-            "ranking": "Agreement with inherited labels over all 206 entries, then coverage, then recency.",
+            "ranking": "F1 (recall = agreement; precision = decisive accuracy), then coverage, then recency.",
+            "cost_conversion": {"ai_credits_per_usd": 100},
             "latest": public(full[0]) if full else None,
             "leaderboard": [public(record) for record in ranked],
             "history": [public(record) for record in history]}
@@ -138,13 +150,12 @@ def render_site(data):
     def table(rows, ranked=False):
         headers = (["Rank"] if ranked else []) + [
             "Date (UTC) / statistics", "Tool / backend / model", "NFV commit / budgets", "Status",
-            "Verified", "Refuted", "Abstain", "Agreement / all entries",
-            "Decisive accuracy", "Coverage", "Wall time", "AI credits", "Run / evidence"]
+            "F1", "Recall (agreement)", "Precision (decisive accuracy)",
+            "Coverage", "Wall time", "Est. cost (USD)", "Run / evidence"]
         body = []
         for index, row in enumerate(rows, 1):
-            run, labels = row["run"], row["labels"]
-            credits = row.get("ai_credits")
-            amount = credits["total"] if credits is not None else None
+            run = row["run"]
+            amount = row["estimated_cost_usd"]
             limits = escape(json.dumps(run["limits"], sort_keys=True, indent=2))
             revision = sha(run["release_sha"])
             cells = ([str(index)] if ranked else []) + [
@@ -152,11 +163,10 @@ def render_site(data):
                 escape(row["tool"].upper() + " / " + row["backend"] + " / " + run["model"]),
                 link(home + "/commit/" + revision, revision[:10])
                 + f"<details><summary>Budgets</summary><pre>{limits}</pre></details>",
-                ("Complete" if row["completed"] else "PARTIAL / failed") + f" ({run['total']})",
-                str(labels["verified"]), str(labels["refuted"]), str(labels["abstain"]),
-                bench.percentage(row["accuracy"]), bench.percentage(row["answered_accuracy"]),
+                "Complete" if row["completed"] else "PARTIAL / failed",
+                bench.percentage(row["f1"]), bench.percentage(row["recall"]), bench.percentage(row["precision"]),
                 bench.percentage(row["coverage"]), f"{row['elapsed_seconds'] / 60:.1f} min",
-                "unavailable" if amount is None else f"{amount:.5f}",
+                "unavailable" if amount is None else f"${amount:.2f}",
                 link(row["run_url"], "Actions")]
             if not row["completed"]:
                 cells[-1] += "<details><summary>Failures</summary><ul>" + "".join(
@@ -204,28 +214,32 @@ This track does not certify whole-file semantic equivalence or original-domain c
 Lean and independently submitted tool results require an approved checker before ranking.</p>
 <section id="leaderboard"><h2>Leaderboard</h2>
 <p>{escape(data["selection"])} Active models: {escape(", ".join(MODELS))}.
-Other historical models remain in run history. Rankings use agreement with inherited labels over all 206 entries,
-then coverage and recency. Different commits and budgets are disclosed, not controlled comparisons.
+Other historical models remain in collapsed run history. Rankings use F1, then coverage and recency.
+Different commits and budgets are disclosed, not controlled comparisons.
 Pilots and partial/failed sweeps never enter the ranking or replace the latest full result.</p>
 {table(data["leaderboard"], ranked=True) if data["leaderboard"] else "<p>No eligible full runs yet.</p>"}
 </section><section id="metrics"><h2>How to read the results</h2>
 <p><strong>Verified</strong>: accepted proof of the complete supplied property.
 <strong>Refuted</strong>: accepted witnessed proof of its negation.
 <strong>Abstain</strong>: neither accepted result, including unevaluated entries.</p>
-<p><strong>Agreement / all entries</strong>: label-matching decisive results divided by all 206 entries.
-<strong>Decisive accuracy</strong>: agreement among verified/refuted results (N/A when none).
+<p><strong>Recall (agreement)</strong>: label-matching decisive results divided by all 206 entries.
+<strong>Precision (decisive accuracy)</strong>: agreement among verified/refuted results (N/A when none).
+<strong>F1</strong>: the harmonic mean of precision and recall, calculated as
+<code>2 * precision * recall / (precision + recall)</code>; zero when no results agree or none are decisive.
+These are benchmark-specific definitions, not per-class precision/recall.
 <strong>Coverage</strong>: verified/refuted results divided by all entries.
-Wall time includes worker queueing. AI credits are recorded usage, not an invoice;
+Wall time includes worker queueing. Estimated USD cost converts recorded AI credits at
+<strong>100 AIC = $1</strong>; it is not an invoice;
 missing accounting is unavailable, not zero.</p>
 <p>Dataset SHA-256: <code>{escape(data["dataset_sha256"])}</code>.
 {link(home + "/blob/dev/paper/DATA_LICENSE.md", "Dataset license")} and
 {link(home + "/blob/dev/paper/DATA_PROVENANCE.md", "attribution")}.</p></section>
-<section id="history"><h2>Run history</h2>
+<section id="history"><details><summary>Run history (older runs and pilots)</summary>
 <p>One selected attempt per run; a failed retry cannot downgrade a completed success.
 Archived statistics persist, but Actions evidence artifacts expire. An expired evidence link is not fresh proof replay.
 The site refreshes after the nightly Actions workflow completes, without rerunning inference.
 Failures before statistics publication remain visible in {link(home + "/actions/workflows/nfv-micro-bench.yml", "Actions")}.</p>
-{table(data["history"])}</section>
+{table(data["history"])}</details></section>
 <section id="submit"><h2>Submit a new tool</h2>
 <ol><li>{link(home + "/issues/new?template=benchmark-tool.yml", "Register your tool")}:
 include its repository, license, immutable release/container digest, Dafny or Lean version,
