@@ -11,7 +11,7 @@ scores and gzip-compressed JSONL evidence, including models and proof transcript
 | Actions run | Entries per phase | Verification proofs | Refutations | Model |
 |---|---:|---:|---:|---|
 | [46415804150](https://github.com/microsoft/neuro-formal-verification/actions/runs/46415804150) | 206 | 7 | 1 | gpt-5.6-sol |
-| [46524198114](https://github.com/microsoft/neuro-formal-verification/actions/runs/46524198114) (continued sweep) | 206 | pending | 87 | gpt-5.6-sol |
+| [46524198114](https://github.com/microsoft/neuro-formal-verification/actions/runs/46524198114) (continued sweep) | 206 | 77 | 87 | gpt-5.6-sol |
 
 Verification and refutation are independent sweeps, not a combined classifier.
 Scores use the entire selected denominator, including abstentions. Results are
@@ -58,14 +58,22 @@ is retained as **partial**, with the original unsuccessful job status. It saved
 79 verification and 190 refutation records before model-response timeouts.
 It contains 69 verification proofs (two label disagreements) and 86 refutations
 (eight label disagreements); unevaluated entries still count as abstentions.
-Recovery preserves these records byte-for-byte, evaluates only missing entries,
-reduces concurrency to 16/8 and raises the response timeout to 1200 seconds.
-The recovery configuration records both revisions and both budget sets.
+The successful continuation preserves these records byte-for-byte, evaluates
+only missing entries, reduces concurrency to 16/8 and raises the response timeout
+to 1200 seconds. Both phases evaluate all 206 entries. Their configurations retain
+both revisions and both budget sets; this is not an independent fresh run.
 
-The continued refutation phase is complete: 206/206 evaluated, with 87 NFV
-refutations, 119 abstentions and 79/87 decisive results agreeing with labels.
-It refutes 79/103 mutant-labelled entries (76.7%); the same eight
-reference-label disagreements remain. Verification is still running.
+| Phase | NFV proofs / refutations | Abstentions | Coverage over 206 | Label agreement among decisive results | Matching target-label entries |
+|---|---:|---:|---:|---:|---:|
+| Verification | 77 | 129 | 37.4% | 74/77 (96.1%) | 74/103 references (71.8%) |
+| Refutation | 87 | 119 | 42.2% | 79/87 (90.8%) | 79/103 mutants (76.7%) |
+
+Baseline coverage was 3.4% for verification and 0.5% for refutation. All three
+verification-label and eight refutation-label disagreements remain in the
+scores. Of the 77 verification proofs, 16 use more than five proof rounds and
+11 use a second translation attempt; these groups overlap. Every refutation
+uses at most five proof rounds and one attempt. These observations support the
+different per-phase budgets but are not a controlled attribution of each gain.
 
 ### Interpreting label disagreements
 
@@ -84,14 +92,20 @@ not confirmed source bugs.
 | HumanEval/47 | `[]` | The model requires a successful median of an empty list. |
 | HumanEval/106 | `n=-1` | The asserted returned length cannot equal a negative integer. |
 
-Two mutant-labelled verification proofs also require caution. HumanEval/116's
+Three mutant-labelled verification proofs also require caution. HumanEval/116's
 changed negative-value branch is outside its documented non-negative domain.
-HumanEval/151 proves only the supplied integer/non-negative return assertion,
-not the documented sum-of-squares behavior. Its model also represents inputs as
-`List Int`, excluding the non-integer numbers mentioned in the documentation;
-the proof therefore does **not** cover that source input domain. Kernel
-acceptance checks the translated proposition, not the faithfulness of these
-representations. All disagreements remain included in the published scores.
+HumanEval/151 and HumanEval/133 prove only the supplied integer/non-negative
+return assertion, not the documented sum-of-squares behavior. Both models
+represent inputs as `List Int`, excluding non-integer numbers from the
+documentation; the proofs therefore do **not** cover those source input domains.
+
+HumanEval/153 is decisive in both independent phases. Its verification model
+equates matching exceptional results, whereas its refutation model requires a
+successful return satisfying the assertion. This is a specification-translation
+limitation, not a Lean kernel inconsistency. Do not combine these separately
+translated sweeps into one classifier. Kernel acceptance checks the translated
+proposition, not the faithfulness of its representation or assertion semantics.
+All results, including these limitations, remain in the published scores.
 
 The source dataset remains in [`paper/data`](../../paper/data) with its
 [data license](../../paper/DATA_LICENSE.md), [provenance](../../paper/DATA_PROVENANCE.md)

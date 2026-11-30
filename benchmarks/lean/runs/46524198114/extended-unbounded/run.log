@@ -1,0 +1,181 @@
+backend=lean model=gpt-5.6-sol phase=unbounded
+entries=206 todo=127 skipped=79
+out=.nfv-work/lean-benchmark/results.jsonl
+
+--- account ---
+login            : shuvendu-lahiri
+account type     : non-EMU
+copilot plan     : enterprise
+sku              : copilot_enterprise_seat_multi_quota
+organizations    : microsoft, MicrosoftCopilot
+copilot endpoint : https://api.enterprise.githubcopilot.com
+premium quota    : 711,047 of 1,000,000 left (71.1%)
+quota resets     : 2026-12-01T00:00:00.000Z
+[transport] slow call 153s (queued 176s, out 4793 tok)
+[1/127] HumanEval_127__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[2/127] HumanEval_99__r9__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[3/127] HumanEval_88__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[4/127] HumanEval_26__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[5/127] HumanEval_117__r7__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 716s (queued 179s, out 2619 tok)
+[6/127] HumanEval_133__r0__mutant    label=incorrect pred=correct   phase=unbounded   kernel-checked verification
+[7/127] HumanEval_115__r0__mutant    label=incorrect pred=abstain   phase=translation type check failed after 6 rounds
+[8/127] HumanEval_97__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[9/127] HumanEval_49__r1__reference  label=correct   pred=abstain   phase=unbounded   type check failed after 6 rounds
+[10/127] HumanEval_13__r0__mutant     label=incorrect pred=abstain   phase=unbounded   type check failed after 6 rounds
+[11/127] HumanEval_9__r0__reference   label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[12/127] HumanEval_30__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[transport] slow call 123s (queued 147s, out 6046 tok)
+[13/127] HumanEval_8__r0__mutant      label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[14/127] HumanEval_34__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[15/127] HumanEval_6__r1__mutant      label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[16/127] HumanEval_17__r2__reference  label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[17/127] HumanEval_41__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[18/127] HumanEval_35__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[19/127] HumanEval_114__r4__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[20/127] HumanEval_49__r1__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[21/127] HumanEval_159__r2__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[22/127] HumanEval_58__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[23/127] HumanEval_50__r9__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[24/127] HumanEval_120__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[25/127] HumanEval_19__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[26/127] HumanEval_136__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[27/127] HumanEval_105__r1__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[28/127] HumanEval_93__r1__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[29/127] HumanEval_42__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[30/127] HumanEval_150__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[31/127] HumanEval_69__r1__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[32/127] HumanEval_113__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[33/127] HumanEval_78__r1__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[34/127] HumanEval_36__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[35/127] HumanEval_70__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[36/127] HumanEval_64__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[37/127] HumanEval_110__r4__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[38/127] HumanEval_90__r3__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[39/127] HumanEval_121__r1__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[40/127] HumanEval_11__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[41/127] HumanEval_128__r2__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[42/127] HumanEval_66__r6__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[43/127] HumanEval_81__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[44/127] HumanEval_17__r2__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[45/127] HumanEval_97__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[46/127] HumanEval_43__r5__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[47/127] HumanEval_5__r0__mutant      label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[48/127] HumanEval_107__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[49/127] HumanEval_20__r1__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[50/127] HumanEval_155__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[51/127] HumanEval_56__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[52/127] HumanEval_106__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[53/127] HumanEval_79__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[54/127] HumanEval_37__r5__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[55/127] HumanEval_47__r4__reference  label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[56/127] HumanEval_88__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[57/127] HumanEval_61__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[58/127] HumanEval_163__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[59/127] HumanEval_3__r0__mutant      label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[60/127] HumanEval_106__r0__reference label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[61/127] HumanEval_100__r1__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[62/127] HumanEval_11__r0__reference  label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[63/127] HumanEval_157__r1__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[64/127] HumanEval_135__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[65/127] HumanEval_68__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[66/127] HumanEval_108__r2__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[67/127] HumanEval_86__r2__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[68/127] HumanEval_67__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[69/127] HumanEval_89__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[70/127] HumanEval_153__r1__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[71/127] HumanEval_143__r1__reference label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[72/127] HumanEval_130__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[73/127] HumanEval_131__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[74/127] HumanEval_65__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[75/127] HumanEval_4__r1__mutant      label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[76/127] HumanEval_79__r0__reference  label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[77/127] HumanEval_102__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[78/127] HumanEval_47__r4__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[79/127] HumanEval_51__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[80/127] HumanEval_141__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[81/127] HumanEval_33__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[82/127] HumanEval_152__r1__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[83/127] HumanEval_148__r1__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[84/127] HumanEval_145__r3__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[85/127] HumanEval_127__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[86/127] HumanEval_67__r0__reference  label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[87/127] HumanEval_104__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[88/127] HumanEval_112__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[89/127] HumanEval_103__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[90/127] HumanEval_21__r1__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[91/127] HumanEval_21__r1__reference  label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[92/127] HumanEval_146__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[93/127] HumanEval_156__r1__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[94/127] HumanEval_161__r0__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[95/127] HumanEval_117__r7__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[96/127] HumanEval_118__r7__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[97/127] HumanEval_1__r2__mutant      label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[98/127] HumanEval_4__r1__reference   label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[99/127] HumanEval_143__r1__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[100/127] HumanEval_87__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[101/127] HumanEval_45__r0__reference  label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[102/127] HumanEval_9__r0__mutant      label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[103/127] HumanEval_10__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[104/127] HumanEval_20__r1__reference  label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[105/127] HumanEval_114__r4__reference label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[106/127] HumanEval_71__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[107/127] HumanEval_73__r2__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[108/127] HumanEval_26__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[109/127] HumanEval_13__r0__reference  label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[110/127] HumanEval_45__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[111/127] HumanEval_31__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[112/127] HumanEval_2__r0__mutant      label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[113/127] HumanEval_70__r0__reference  label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[114/127] HumanEval_69__r1__reference  label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[115/127] HumanEval_37__r5__reference  label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[116/127] HumanEval_108__r2__reference label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[117/127] HumanEval_2__r0__reference   label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[118/127] HumanEval_77__r2__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[119/127] HumanEval_99__r9__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[120/127] HumanEval_59__r1__reference  label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[121/127] HumanEval_161__r0__reference label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[122/127] HumanEval_146__r0__reference label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[123/127] HumanEval_64__r0__reference  label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[124/127] HumanEval_71__r0__reference  label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[125/127] HumanEval_111__r7__reference label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[126/127] HumanEval_96__r3__reference  label=correct   pred=abstain   phase=unbounded   no Lean proof within the budget
+[127/127] HumanEval_111__r7__mutant    label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+
+== results ==
+  entries              : 206
+
+  confusion matrix (positive class = Incorrect)
+                            pred Incorrect  pred Correct   abstain
+    label incorrect                      0             3       100
+    label correct                        0            74        29
+
+  coverage             :  37.4%  (77/206)
+  accuracy (covered)   :  96.1%
+  accuracy (overall)   :  35.9%  (abstain = error)
+
+  UNBOUNDED-ONLY MODE - refutation disabled, `Incorrect` unreachable.
+  This is a soundness test: proving a mutant is a violation.
+    proof rate on correct entries :  71.8%  (74/103)
+    proved despite incorrect label: 3  of 103   <- must be 0
+
+  SOUNDNESS VIOLATIONS : 3   <- require human triage
+    Cex on correct entry     (FP): 0
+    Verified on incorrect    (FN): 3
+
+  abstain reasons
+     119  no Lean proof within the budget
+      10  type check failed after 6 rounds
+
+--- LLM usage (read from the API, not the billing page) ---
+api calls        : 3216
+input tokens     : 7,128,055
+output tokens    : 5,109,914
+reasoning tokens : 4,244,517
+cached tokens    : 0
+AI credits (AIU) : 13071.050000
+api time         : 89,919s (mean 28.0s, max 716s)
+queued on sem    : 544,549s
+quota used reqs  : 309000
+quota remaining  : 69.10%
+quota resets     : 2026-12-01 00:00:00+00:00
