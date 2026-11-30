@@ -1,0 +1,33 @@
+{
+  "run": {
+    "backend": "lean",
+    "phase": "unbounded",
+    "model": "gpt-5.6-sol",
+    "revision": "effc8591f95968759640c7fa883208c811e0a747",
+    "dataset_sha256": "88e96af01b553fe001036c5bdc4b0c27abbaa960e15181dc80d921f5e3c10e4e",
+    "inputs_sha256": "65b97d61083a1d4cda7f71b23084976eb3e61a05f8e794d965c8cb7f80a34736",
+    "total": 206
+  },
+  "completed": true,
+  "evaluated": 206,
+  "not_evaluated": 0,
+  "matched": 7,
+  "decisive": 7,
+  "abstain": 199,
+  "accuracy": 0.03398058252427184,
+  "coverage": 0.03398058252427184,
+  "answered_accuracy": 1.0,
+  "matrix": {
+    "correct": {
+      "correct": 7,
+      "incorrect": 0,
+      "abstain": 96
+    },
+    "incorrect": {
+      "correct": 0,
+      "incorrect": 0,
+      "abstain": 103
+    }
+  },
+  "errors": []
+}
