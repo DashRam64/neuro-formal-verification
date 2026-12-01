@@ -5,6 +5,8 @@ name: NFV nightly micro-benchmark
 on:
   schedule:
     - cron: "17 8 * * *"
+    - cron: "17 9 * * *"
+    - cron: "17 10 * * *"
   workflow_dispatch:
     inputs:
       entries:
@@ -12,6 +14,11 @@ on:
         type: choice
         options: ["206", "5"]
         default: "206"
+      model:
+        description: Inference model (scheduled runs evaluate all three daily)
+        type: choice
+        options: ["gpt-5.6-sol", "gpt-6.2-sol", "claude-opus-5.5"]
+        default: "gpt-5.6-sol"
 
 permissions:
   contents: read
@@ -19,6 +26,7 @@ permissions:
 
 concurrency:
   group: nfv-micro-bench-${{ github.repository }}
+  queue: max
   cancel-in-progress: false
 
 jobs:
@@ -40,13 +48,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HAS_INFERENCE_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN != '' }}
-          NFV_MODEL: ${{ vars.NFV_MODEL }}
+          NFV_MODEL: ${{ github.event_name == 'workflow_dispatch' && inputs.model || github.event.schedule == '17 9 * * *' && 'gpt-6.2-sol' || github.event.schedule == '17 10 * * *' && 'claude-opus-5.5' || 'gpt-5.6-sol' }}
           EVENT_NAME: ${{ github.event_name }}
           WORKFLOW_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           test "$HAS_INFERENCE_TOKEN" = true || { echo "::error::COPILOT_GITHUB_TOKEN is required; no organization-billing fallback"; exit 1; }
-          test -n "$NFV_MODEL" || { echo "::error::Configure the PR-review NFV_MODEL"; exit 1; }
+          case "$NFV_MODEL" in
+            gpt-5.6-sol|gpt-6.2-sol|claude-opus-5.5) ;;
+            *) echo "::error::Unsupported benchmark model"; exit 1 ;;
+          esac
           if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
             release_sha="$WORKFLOW_SHA"
           else
@@ -54,6 +65,7 @@ jobs:
           fi
           [[ "$release_sha" =~ ^[0-9a-f]{40}$ ]]
           echo "release_sha=$release_sha" >> "$GITHUB_OUTPUT"
+          echo "model=$NFV_MODEL" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.source.outputs.release_sha }}
@@ -81,7 +93,7 @@ jobs:
         id: prepare
         env:
           NFV_RELEASE_SHA: ${{ steps.source.outputs.release_sha }}
-          NFV_MODEL: ${{ vars.NFV_MODEL }}
+          NFV_MODEL: ${{ steps.source.outputs.model }}
           NFV_SYNTAX_ROUNDS: ${{ vars.NFV_SYNTAX_ROUNDS }}
           NFV_PROOF_ROUNDS: ${{ vars.NFV_PROOF_ROUNDS }}
           NFV_VERIFIER_TIMEOUT: ${{ vars.NFV_VERIFIER_TIMEOUT }}

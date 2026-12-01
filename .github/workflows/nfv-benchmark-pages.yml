@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-name: NFV benchmark README card
+name: NFV benchmark leaderboard
 on:
   workflow_dispatch:
   workflow_run:
@@ -13,12 +13,16 @@ on:
     paths:
       - .github/workflows/nfv-benchmark-pages.yml
       - workflow/src/nfv_workflow/benchmark.py
+      - workflow/src/nfv_workflow/leaderboard.py
+      - paper/LEADERBOARD.md
+      - .github/ISSUE_TEMPLATE/benchmark-tool.yml
 
 permissions:
   contents: read
 
 concurrency:
   group: nfv-benchmark-pages
+  queue: max
   cancel-in-progress: false
 
 jobs:
@@ -28,7 +32,7 @@ jobs:
       github.ref == 'refs/heads/dev' &&
       vars.NFV_BENCH_PAGES_ENABLED == 'true' &&
       (github.event_name != 'workflow_run' ||
-       github.event.workflow_run.conclusion == 'success')
+       github.event.workflow_run.head_branch == 'dev')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -42,11 +46,11 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
-      - name: Render latest accepted full statistics from persistent archives
+      - name: Render leaderboard and README card from persistent archives
         env:
           GH_TOKEN: ${{ github.token }}
           PYTHONPATH: workflow/src
-        run: python -m nfv_workflow.benchmark card --repository "$GITHUB_REPOSITORY" --out _site/benchmark.svg
+        run: python -m nfv_workflow.benchmark site --repository "$GITHUB_REPOSITORY" --dataset paper/data/nl2post_safe.json --out _site
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site
@@ -62,6 +66,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Deploy benchmark card
+      - name: Deploy benchmark leaderboard and card
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
