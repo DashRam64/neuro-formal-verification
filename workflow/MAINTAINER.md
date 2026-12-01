@@ -406,7 +406,17 @@ nfv-workflow local start --benchmark --backend dafny `
 
 Five random entries are the default pilot; `--entries 206` requests a full sweep
 and needs explicit approval and an appropriate wall-clock budget. Local shards
-run sequentially, using the nightly benchmark's label-blinded supplied
+run sequentially by default; `--concurrency 8` permits up to eight simultaneous
+shards inside the same container (or native worker). Each shard runs its cases
+sequentially in a separate process, isolating model sessions, environment and
+evidence. Concurrency accepts 1 through 8 and applies only to benchmarks; agree
+on the concurrency before starting billable inference. It can reduce wall-clock
+time but increases simultaneous memory/CPU use and may encounter inference rate
+limits. Fatal shard failures stop the other active shards without retrying.
+Per-shard logs are in `benchmark-evidence\SHARD\worker.log`; status records
+the active shards and completed-shard count. The wall-clock deadline and
+cancellation cover the entire worker process tree. All shards use
+the nightly benchmark's label-blinded supplied
 properties, native acceptance revalidation and scoring. Labels are excluded
 from model requests. This is the PR-review benchmark, not the paper runner;
 context collection, minimization and optional fix follow-ups remain disabled.

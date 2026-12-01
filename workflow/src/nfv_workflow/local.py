@@ -242,6 +242,10 @@ def start(args):
 
     if not args.authorize_inference:
         raise Abstain("Starting a review or benchmark requires explicit --authorize-inference")
+    if not 1 <= args.concurrency <= 8:
+        raise Abstain("Local benchmark concurrency must be between 1 and 8")
+    if not args.benchmark and args.concurrency != 1:
+        raise Abstain("--concurrency is supported only for local benchmarks")
     backend = review_backend(args.backend or os.environ.get("NFV_BACKEND", "dafny"))
     if args.benchmark and backend != "dafny":
         raise Abstain("The local nfv-micro-bench currently supports only --backend dafny")
@@ -306,6 +310,7 @@ def start(args):
     config = {"schema": 1, "run_id": directory.name, "kind": "benchmark" if args.benchmark else "review",
               "model": args.model, "backend": backend, "limits": asdict(limits),
               "runtime": args.runtime, "image": image,
+              "concurrency": args.concurrency,
               "timeout_seconds": args.timeout_seconds, "authorized_at": now(),
               "simplify_refutations": args.simplify_refutations, "check_fixes": args.check_fixes}
     try:
@@ -484,15 +489,82 @@ def execute(directory, config):
         if (manifest["run"].get("execution") != "local" or manifest["run"]["model"] != config["model"]
                 or manifest["run"]["limits"] != config["limits"]):
             raise Abstain("Local benchmark configuration changed after preparation")
-        for shard in range(manifest["run"]["shards"]):
-            state(directory, "running", "benchmark", shard=shard, shards=manifest["run"]["shards"])
-            run_cases(directory / "prepared" / "shards" / f"{shard}.json",
-                      directory / "benchmark-evidence" / str(shard))
+        concurrency = config.get("concurrency", 1)
+        if type(concurrency) is not int or not 1 <= concurrency <= 8:
+            raise Abstain("Local benchmark concurrency must be between 1 and 8")
+        if concurrency == 1:
+            for shard in range(manifest["run"]["shards"]):
+                state(directory, "running", "benchmark", shard=shard, shards=manifest["run"]["shards"],
+                      concurrency=1)
+                run_cases(directory / "prepared" / "shards" / f"{shard}.json",
+                          directory / "benchmark-evidence" / str(shard))
+        else:
+            benchmark_shards(directory, manifest["run"]["shards"], concurrency)
         summary = summarize(directory / "prepared", directory / "benchmark-evidence", directory / "summary")
         if summary.get("completed") is not True:
             raise Abstain("Local benchmark did not complete; inspect the partial summary")
     else:
         raise Abstain("Unknown local task kind")
+
+
+def benchmark_shard(directory, shard):
+    from .benchmark import run_cases
+
+    config = load(directory / "run.json")
+    if config["kind"] != "benchmark" or config.get("backend", "dafny") != "dafny" or shard < 0:
+        raise Abstain("Invalid local benchmark shard")
+    payload = directory / "prepared" / "shards" / f"{shard}.json"
+    run = load(payload)["run"]
+    if (run.get("execution") != "local" or run["model"] != config["model"]
+            or run["limits"] != config["limits"]):
+        raise Abstain("Local benchmark configuration changed after preparation")
+    os.environ.update(NFV_BACKEND="dafny", NFV_MODEL=config["model"])
+    run_cases(payload, directory / "benchmark-evidence" / str(shard))
+
+
+def benchmark_shards(directory, shards, concurrency):
+    psutil = process_module()
+    active = {}
+    next_shard = completed = 0
+    previous = None
+    try:
+        while next_shard < shards or active:
+            for shard, process in list(active.items()):
+                code = process.poll()
+                if code is None:
+                    continue
+                process.wait()
+                del active[shard]
+                if code:
+                    raise Abstain(f"Local benchmark shard {shard} exited with {code}; "
+                                  f"inspect benchmark-evidence/{shard}/worker.log")
+                completed += 1
+            while next_shard < shards and len(active) < concurrency:
+                output = directory / "benchmark-evidence" / str(next_shard)
+                output.mkdir(parents=True, exist_ok=True)
+                with (output / "worker.log").open("x", encoding="utf-8") as log:
+                    process = subprocess.Popen(
+                        [sys.executable, "-P", "-m", "nfv_workflow.local", "_benchmark-shard",
+                         "--run-dir", str(directory), "--shard", str(next_shard)],
+                        stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                        cwd=directory)
+                active[next_shard] = process
+                next_shard += 1
+            snapshot = (tuple(active), completed)
+            if snapshot != previous:
+                state(directory, "running", "benchmark", active_shards=list(active),
+                      completed_shards=completed, shards=shards, concurrency=concurrency)
+                previous = snapshot
+            if active:
+                time.sleep(0.1)
+    finally:
+        for process in active.values():
+            if process.poll() is None:
+                try:
+                    stop_process(psutil.Process(process.pid))
+                except psutil.NoSuchProcess:
+                    pass
+            process.wait(timeout=10)
 
 
 def worker(directory):
@@ -571,6 +643,8 @@ def main(argv=None):
     p.add_argument("--dataset")
     p.add_argument("--release-sha")
     p.add_argument("--entries", type=int, choices=(5, 206), default=5)
+    p.add_argument("--concurrency", type=int, default=1,
+                   help="Simultaneous isolated benchmark shard processes, 1..8 (default: 1)")
     p.add_argument("--syntax-rounds", type=int, default=6)
     p.add_argument("--proof-rounds", type=int, default=10)
     p.add_argument("--verifier-timeout", type=int, default=60)
@@ -581,10 +655,16 @@ def main(argv=None):
     for name in ("status", "result", "cancel"):
         commands.add_parser(name).add_argument("run_id")
     commands.add_parser("_worker", help="Internal worker; use start to launch").add_argument("--run-dir", required=True)
+    p = commands.add_parser("_benchmark-shard", help="Internal isolated local benchmark shard")
+    p.add_argument("--run-dir", required=True)
+    p.add_argument("--shard", type=int, required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "_worker":
             return worker(Path(args.run_dir).resolve())
+        if args.command == "_benchmark-shard":
+            benchmark_shard(Path(args.run_dir).resolve(), args.shard)
+            return 0
         if args.command == "start":
             value = start(args)
         else:

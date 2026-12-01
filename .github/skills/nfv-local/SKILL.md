@@ -135,7 +135,15 @@ nfv-workflow local start --benchmark --backend dafny `
 
 This reuses the nightly benchmark's label-blinded supplied properties, native
 acceptance checks and scoring, not the paper runner or PR-intent extraction.
-Shards run sequentially locally. Repository-context collection, minimization
+Shards run sequentially locally by default. With explicit concurrency approval,
+add `--concurrency N` (1 through 8) for isolated simultaneous shard processes
+inside one container or native worker; each shard's cases remain sequential.
+Status records active shards, and each shard has its own
+`benchmark-evidence\SHARD\worker.log`. Fatal shard failures stop the other
+active shards; cancellation and the deadline cover all child processes.
+Concurrency can reduce elapsed time, not inference credits, and increases
+memory/CPU demand and the risk of inference rate limits.
+Repository-context collection, minimization
 and candidate-fix follow-ups remain disabled. Do not expose dataset labels or
 the scoring manifest to model requests.
 The local benchmark currently requires `--backend dafny`; Lean benchmark

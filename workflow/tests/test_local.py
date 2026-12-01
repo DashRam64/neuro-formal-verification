@@ -14,10 +14,11 @@ import shutil
 import stat
 import subprocess
 import sys
+import textwrap
 import time
 import unittest
 import uuid
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from nfv_workflow import benchmark, cli, local
 from nfv_workflow.general import Limits, run
@@ -406,6 +407,96 @@ class LocalTests(unittest.TestCase):
         self.assertIn("PARTIAL", body)
         self.assertNotIn("/actions/runs/", body)
         self.assertEqual(summary["evaluated"], 0)
+
+    def test_benchmark_concurrency_is_frozen_and_rejects_unsupported_scope(self):
+        options = ["local", "--runs-dir", str(self.directory), "start",
+                   "--runtime", "docker", "--model", "test-model", "--authorize-inference"]
+        with patch.object(local, "launch") as launch, \
+                patch.object(local, "command", return_value=b'[{"Id":"sha256:trusted-image"}]'):
+            for extra in (["--concurrency", "0", "--benchmark"],
+                          ["--concurrency", "9", "--benchmark"], ["--concurrency", "8"]):
+                with self.subTest(extra=extra), redirect_stdout(io.StringIO()):
+                    self.assertEqual(cli.main([*options, *extra]), 1)
+            launch.assert_not_called()
+            with redirect_stdout(io.StringIO()) as output:
+                code = cli.main([*options, "--benchmark", "--concurrency", "8",
+                                 "--dataset", str(ROOT / "paper" / "data" / "nl2post_safe.json"),
+                                 "--release-sha", "a" * 40])
+            self.assertEqual(code, 0, output.getvalue())
+        self.assertEqual(launch.call_args.args[1]["concurrency"], 8)
+        directory = Path(json.loads(output.getvalue())["directory"])
+        self.assertEqual(local.load(directory / "run.json")["concurrency"], 8)
+
+    def test_eight_shard_processes_overlap_without_environment_or_output_collisions(self):
+        directory, config = self.task_directory(kind="benchmark")
+        config["limits"]["minimize_assumptions"] = False
+        config["concurrency"] = 8
+        local.save(directory / "run.json", config)
+        benchmark.prepare(ROOT / "paper" / "data" / "nl2post_safe.json", directory / "prepared",
+                          "a" * 40, config["model"], "local/repository", "123", "1",
+                          Limits(**config["limits"]), count=206, execution="local")
+        script = textwrap.dedent("""
+            import json, os, sys, time
+            from pathlib import Path
+            from nfv_workflow import benchmark, local
+            root = Path(sys.argv[1])
+            def cases(payload_path, output):
+                payload = local.load(payload_path)
+                os.environ["NFV_OUT"] = str(output)
+                local.save(output / "started.json", {
+                    "pid": os.getpid(), "model": os.environ["NFV_MODEL"],
+                    "output": os.environ["NFV_OUT"], "shard": payload["shard"]})
+                deadline = time.monotonic() + 20
+                while len(list((root / "benchmark-evidence").glob("*/started.json"))) < 8:
+                    if time.monotonic() > deadline:
+                        raise RuntimeError("Eight shard processes did not overlap")
+                    time.sleep(0.02)
+                time.sleep(0.1)
+            benchmark.run_cases = cases
+            sys.exit(local.main(["_benchmark-shard", "--run-dir", str(root),
+                                 "--shard", sys.argv[2]]))
+        """)
+        popen = subprocess.Popen
+
+        def spawn(args, **kwargs):
+            self.assertEqual(args[1:5], ["-P", "-m", "nfv_workflow.local", "_benchmark-shard"])
+            return popen([sys.executable, "-c", script, str(directory), args[-1]], **kwargs)
+
+        with patch.object(local.subprocess, "Popen", side_effect=spawn), \
+                patch.object(local, "state", wraps=local.state) as state, \
+                patch.dict(os.environ, {"NFV_MODEL": "other-model", "NFV_OUT": "parent-only"}):
+            local.benchmark_shards(directory, 10, 8)
+            self.assertEqual(os.environ["NFV_OUT"], "parent-only")
+            self.assertEqual(os.environ["NFV_MODEL"], "other-model")
+        snapshots = [call.kwargs for call in state.call_args_list]
+        self.assertTrue(any(len(item["active_shards"]) == 8 for item in snapshots))
+        self.assertTrue(all(len(item["active_shards"]) <= 8 for item in snapshots))
+        self.assertEqual(snapshots[-1]["completed_shards"], 10)
+        self.assertEqual(snapshots[-1]["active_shards"], [])
+        records = [local.load(path) for path in (directory / "benchmark-evidence").glob("*/started.json")]
+        self.assertEqual(len(records), 10)
+        self.assertEqual(len({record["pid"] for record in records}), 10)
+        self.assertEqual(len({record["output"] for record in records}), 10)
+        self.assertEqual({record["model"] for record in records}, {"test-model"})
+
+    def test_fatal_concurrent_shard_stops_siblings_without_starting_pending_work(self):
+        directory, _ = self.task_directory(kind="benchmark")
+        failed = Mock()
+        failed.poll.return_value = 1
+        sibling = Mock()
+        sibling.pid = 123
+        sibling.poll.return_value = None
+        psutil = local.process_module()
+        with patch.object(local.subprocess, "Popen", side_effect=[failed, sibling]) as launch, \
+                patch.object(local, "stop_process") as stop, \
+                patch.object(psutil, "Process") as owned, \
+                self.assertRaisesRegex(Abstain, "shard 0 exited with 1"):
+            local.benchmark_shards(directory, 4, 2)
+        self.assertEqual(launch.call_count, 2)
+        owned.assert_called_once_with(123)
+        stop.assert_called_once_with(owned.return_value)
+        sibling.wait.assert_called_once_with(timeout=10)
+        self.assertFalse((directory / "summary" / "summary.json").exists())
 
     def test_run_id_cannot_escape_output_directory(self):
         for run_id in ("..", "..\\elsewhere", "../elsewhere", "not-a-run"):
