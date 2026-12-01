@@ -11,10 +11,12 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 import hashlib
 from importlib.metadata import version
+import inspect
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -144,11 +146,30 @@ def capture(directory, base, head, intent, repo="local/repository"):
     return bundle, api
 
 
-def preflight():
-    from nfv.shared.config import DAFNY_PATH, Z3_PATH
-    if not DAFNY_PATH or not Z3_PATH:
-        raise Abstain("Install Dafny 4.11.0 and bundled Z3 4.12.1 before local inference")
-    for tool, expected in ((DAFNY_PATH, "4.11.0"), (Z3_PATH, "4.12.1")):
+def review_backend(value):
+    if value not in ("dafny", "lean"):
+        raise Abstain("Local backend must be dafny or lean")
+    if value == "lean":
+        from .cli import audit
+        if "backend" not in inspect.signature(audit).parameters:
+            raise Abstain("Lean local reviews require the Lean PR-review integration; "
+                          "this NFV revision supports Dafny reviews only")
+    return value
+
+
+def preflight(backend="dafny"):
+    backend = review_backend(backend)
+    if backend == "lean":
+        lean = os.environ.get("NFV_LEAN_PATH") or shutil.which("lean")
+        if not lean:
+            raise Abstain("Install Lean 4.19.0 with bundled Std before local inference")
+        tools = ((lean, "4.19.0"),)
+    else:
+        from nfv.shared.config import DAFNY_PATH, Z3_PATH
+        if not DAFNY_PATH or not Z3_PATH:
+            raise Abstain("Install Dafny 4.11.0 and bundled Z3 4.12.1 before local inference")
+        tools = ((DAFNY_PATH, "4.11.0"), (Z3_PATH, "4.12.1"))
+    for tool, expected in tools:
         result = command([tool, "--version"]).decode()
         if not re.search(r"(?<![\d.])" + re.escape(expected) + r"(?![\d.])", result):
             raise Abstain(f"Local verifier must use version {expected}")
@@ -221,6 +242,9 @@ def start(args):
 
     if not args.authorize_inference:
         raise Abstain("Starting a review or benchmark requires explicit --authorize-inference")
+    backend = review_backend(args.backend or os.environ.get("NFV_BACKEND", "dafny"))
+    if args.benchmark and backend != "dafny":
+        raise Abstain("The local nfv-micro-bench currently supports only --backend dafny")
     if (not args.model or args.model != args.model.strip() or len(args.model) > 200
             or any(ord(c) < 32 for c in args.model)):
         raise Abstain("Specify the authorized model")
@@ -233,7 +257,7 @@ def start(args):
                     minimize_assumptions=not args.benchmark)
     if args.runtime == "native":
         process_module()
-        preflight()
+        preflight(backend)
         image = None
     else:
         image = json.loads(command(["docker", "image", "inspect", args.image]))[0]["Id"]
@@ -280,7 +304,8 @@ def start(args):
         raise Abstain("Docker bind-mount paths cannot contain commas")
     directory.mkdir(parents=True)
     config = {"schema": 1, "run_id": directory.name, "kind": "benchmark" if args.benchmark else "review",
-              "model": args.model, "limits": asdict(limits), "runtime": args.runtime, "image": image,
+              "model": args.model, "backend": backend, "limits": asdict(limits),
+              "runtime": args.runtime, "image": image,
               "timeout_seconds": args.timeout_seconds, "authorized_at": now(),
               "simplify_refutations": args.simplify_refutations, "check_fixes": args.check_fixes}
     try:
@@ -431,7 +456,9 @@ def execute(directory, config):
     from .followups import Options
     from .general import Limits
 
-    preflight()
+    backend = review_backend(config.get("backend", "dafny"))
+    preflight(backend)
+    os.environ["NFV_BACKEND"] = backend
     os.environ["NFV_MODEL"] = config["model"]
     limits = Limits(**config["limits"])
     if config["kind"] == "review":
@@ -446,9 +473,12 @@ def execute(directory, config):
         save(evidence / "proposals.json", proposals)
         state(directory, "running", "analyzing")
         os.environ.update(NFV_BUNDLE=str(evidence / "bundle.json"), NFV_OUT=str(evidence))
+        options = {"backend": backend} if backend == "lean" else {}
         audit(evidence / "proposals.json", limits,
-              Options(config["simplify_refutations"], config["check_fixes"]), local=True)
+              Options(config["simplify_refutations"], config["check_fixes"]), local=True, **options)
     elif config["kind"] == "benchmark":
+        if backend != "dafny":
+            raise Abstain("The local nfv-micro-bench currently supports only --backend dafny")
         from .benchmark import prepared_cases, run_cases, summarize
         manifest, _ = prepared_cases(directory / "prepared")
         if (manifest["run"].get("execution") != "local" or manifest["run"]["model"] != config["model"]
@@ -525,6 +555,8 @@ def main(argv=None):
     p.add_argument("--runtime", choices=("native", "docker"), default="native")
     p.add_argument("--image", default="nfv-local:latest", help="Trusted prebuilt image; resolved to its image ID")
     p.add_argument("--model", required=True)
+    p.add_argument("--backend", choices=("dafny", "lean"),
+                   help="Verifier backend (NFV_BACKEND or dafny); Lean requires reviewer integration")
     p.add_argument("--authorize-inference", action="store_true")
     p.add_argument("--repo-path", default=".")
     p.add_argument("--repository", default="local/repository", help="Source repository label; no publication")

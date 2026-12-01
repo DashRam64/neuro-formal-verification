@@ -132,6 +132,9 @@ To review a PR by URL while staying in your own checkout, follow
 [Dockerized skill setup for repository developers](MAINTAINER.md#use-the-dockerized-skill-from-your-repository).
 No separate NFV checkout or webhook file is required; the trusted launcher and
 dependency image are installed from one pinned NFV revision.
+The image also packages Lean 4.19.0/Std, but local Lean reviews require the
+separate Lean reviewer integration; unsupported selection fails explicitly,
+and local benchmarks remain Dafny-only.
 See [adding the skill to a coding agent](MAINTAINER.md#add-the-skill-to-a-coding-agent)
 for project/personal installation and invocation.
 The independent [micro-benchmark](MAINTAINER.md#nightly-nfv-micro-bench) does not

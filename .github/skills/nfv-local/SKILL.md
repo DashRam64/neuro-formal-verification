@@ -41,6 +41,15 @@ the repository being inspected.
    Containers are optional dependency packaging, not permission to execute
    inspected code. Native execution requires Dafny 4.11.0, bundled Z3 4.12.1
    and the release's Copilot SDK. Failures must remain visible.
+6. Confirm the verifier backend. `--backend dafny` is the default unless
+   trusted `NFV_BACKEND` selects another backend; the resolved choice is frozen
+   in the local run configuration. The image also packages Lean 4.19.0 with
+   bundled Std, without Mathlib. `--backend lean` requires the separate Lean
+   PR-review integration in both launcher and worker packages; this Docker
+   branch alone does not provide that pipeline. Unsupported Lean selection
+   fails before launch, never falls back to Dafny. Do not advertise a working
+   Lean reviewer based on toolchain availability alone. Native Lean reviews
+   require `NFV_LEAN_PATH` or `lean` on PATH instead of Dafny/Z3.
 
 ## Start and return immediately
 
@@ -118,7 +127,7 @@ revision and supply its exact release SHA. Without an NFV checkout, retrieve
 approved SHA, keeping it unchanged in the personal NFV installation directory.
 
 ```powershell
-nfv-workflow local start --benchmark `
+nfv-workflow local start --benchmark --backend dafny `
   --dataset TRUSTED_NFV_CHECKOUT\paper\data\nl2post_safe.json `
   --release-sha TRUSTED_NFV_SHA --entries 5 `
   --model APPROVED_MODEL --authorize-inference
@@ -129,6 +138,8 @@ acceptance checks and scoring, not the paper runner or PR-intent extraction.
 Shards run sequentially locally. Repository-context collection, minimization
 and candidate-fix follow-ups remain disabled. Do not expose dataset labels or
 the scoring manifest to model requests.
+The local benchmark currently requires `--backend dafny`; Lean benchmark
+selection fails explicitly rather than reusing Dafny acceptance or scoring.
 
 `result` returns `summary\report.md` and the native benchmark evidence directory.
 Failed benchmarks retain a partial summary when evidence can be validated;

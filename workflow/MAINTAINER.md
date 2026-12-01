@@ -129,13 +129,30 @@ nfv-workflow local --help
 Native execution needs Dafny 4.11.0, bundled Z3 4.12.1 and an authenticated
 Copilot account with access to the explicitly selected model. Containers are
 optional. The Linux amd64 dependency image includes Python, the pinned SDK,
-Dafny/Z3 and the trusted NFV packages; CBMC is not needed by this reviewer:
+Dafny/Z3, Lean 4.19.0 with bundled Std, and the trusted NFV packages; CBMC is
+not needed by this reviewer. Lean is checksum-pinned and does not use Mathlib:
 
 ```powershell
 docker build --platform linux/amd64 -t nfv-local:latest .
 docker run --rm nfv-local:latest local --help
 docker run --rm --entrypoint python nfv-local:latest -m nfv.shared.config
+docker run --rm --entrypoint /opt/nfv-verifier/lean-4.19.0-linux/bin/lean nfv-local:latest --version
 ```
+
+**Backend dependency:** packaging Lean does not implement a Lean PR reviewer.
+Local `--backend lean` requires the separate core Lean and PR-review
+integrations in the installed launcher and image. This Docker branch alone
+rejects Lean reviews before launching a worker. It remains based on `dev`
+rather than importing or merging those unfinished dependencies.
+After integration, the worker passes `backend=lean` to the native reviewer,
+retains its native Lean evidence and never falls back to Dafny.
+`--backend dafny` remains the default; trusted `NFV_BACKEND` can supply the
+default when the flag is omitted. Each run freezes the resolved backend in
+`run.json`, so a later environment change cannot switch its verifier.
+Existing run configurations without a backend remain Dafny.
+Native Lean selection uses `NFV_LEAN_PATH` or PATH and validates Lean 4.19.0;
+it does not require the Dafny/Z3 toolchain. Docker paths come from the image,
+not the invoking shell's `NFV_LEAN_PATH`.
 
 Build only from a trusted NFV revision. The image copies only runtime packages
 and required licensing metadata, not datasets, retained results, tests or
@@ -381,7 +398,7 @@ specific finished run/container you intend to clean up.
 Use the frozen dataset from the trusted NFV revision and its exact release SHA:
 
 ```powershell
-nfv-workflow local start --benchmark `
+nfv-workflow local start --benchmark --backend dafny `
   --dataset TRUSTED_NFV_CHECKOUT\paper\data\nl2post_safe.json `
   --release-sha TRUSTED_NFV_SHA --entries 5 `
   --model APPROVED_MODEL --authorize-inference
@@ -393,6 +410,10 @@ run sequentially, using the nightly benchmark's label-blinded supplied
 properties, native acceptance revalidation and scoring. Labels are excluded
 from model requests. This is the PR-review benchmark, not the paper runner;
 context collection, minimization and optional fix follow-ups remain disabled.
+The local benchmark currently supports only `--backend dafny`; Lean selection
+fails explicitly because the frozen benchmark acceptance and scoring have not
+been integrated with the Lean reviewer. A Lean binary in the image is not
+evidence of Lean benchmark support.
 
 The final output is `summary\report.md`, `summary\summary.json` and
 `benchmark-evidence\` with the native models/checkpoints. Errors retain a partial

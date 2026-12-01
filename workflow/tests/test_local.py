@@ -165,6 +165,7 @@ class LocalTests(unittest.TestCase):
         self.assertEqual(saved["signals"][-1]["kind"], "explicit-intent")
         launch.assert_called_once()
         self.assertEqual(launch.call_args.args[1]["image"], "sha256:trusted-image")
+        self.assertEqual(launch.call_args.args[1]["backend"], "dafny")
         self.assertEqual(launch.call_args.args[1]["bundle_sha256"], hashlib.sha256(
             (directory / "inputs" / "bundle.json").read_bytes()).hexdigest())
 
@@ -187,6 +188,65 @@ class LocalTests(unittest.TestCase):
             self.assertIn("not allowed", output.getvalue())
         launch.assert_not_called()
 
+    def test_lean_requires_reviewer_capability_before_launching_or_capturing(self):
+        def dafny_audit(*args, local=False):
+            pass
+        with patch.object(cli, "audit", dafny_audit), patch.object(local, "launch") as launch, \
+                patch.object(local, "capture") as capture, redirect_stdout(io.StringIO()) as output:
+            code = cli.main(["local", "start", "--model", "test-model", "--backend", "lean",
+                             "--authorize-inference", "--runtime", "docker"])
+        self.assertEqual(code, 1)
+        self.assertIn("require the Lean PR-review integration", output.getvalue())
+        launch.assert_not_called()
+        capture.assert_not_called()
+
+    def test_lean_worker_uses_frozen_backend_instead_of_inherited_environment(self):
+        directory, config = self.task_directory()
+        config["backend"] = "lean"
+        data, claim, _ = fixture()
+        local.save(directory / "inputs" / "bundle.json", data)
+        config["bundle_sha256"] = hashlib.sha256(
+            (directory / "inputs" / "bundle.json").read_bytes()).hexdigest()
+        calls = []
+        def lean_audit(*args, backend=None, **kwargs):
+            calls.append((backend, kwargs, os.environ["NFV_BACKEND"]))
+        with patch.object(cli, "audit", lean_audit), patch.object(local, "preflight") as preflight, \
+                patch.object(cli, "propose", new_callable=AsyncMock, return_value=[claim]), \
+                patch.dict(os.environ, {"NFV_BACKEND": "dafny"}):
+            local.execute(directory, config)
+        preflight.assert_called_once_with("lean")
+        self.assertEqual(calls, [("lean", {"local": True}, "lean")])
+
+    def test_lean_preflight_checks_only_lean_and_its_pinned_version(self):
+        def lean_audit(*args, backend=None, **kwargs):
+            pass
+        with patch.object(cli, "audit", lean_audit), \
+                patch.dict(os.environ, {"NFV_LEAN_PATH": "/trusted/lean"}), \
+                patch.object(local, "version", return_value="1.0.4"), \
+                patch.object(local, "command", return_value=b"Lean (version 4.19.0, x86_64)") as command:
+            local.preflight("lean")
+            command.assert_called_once_with(["/trusted/lean", "--version"])
+            command.return_value = b"Lean (version 4.18.0, x86_64)"
+            with self.assertRaisesRegex(Abstain, "version 4.19.0"):
+                local.preflight("lean")
+        with patch.object(cli, "audit", lean_audit), patch.dict(os.environ, {"NFV_LEAN_PATH": ""}), \
+                patch.object(local.shutil, "which", return_value=None), \
+                self.assertRaisesRegex(Abstain, "Install Lean 4.19.0"):
+            local.preflight("lean")
+
+    def test_backend_environment_is_validated_and_lean_benchmarks_are_explicitly_blocked(self):
+        def lean_audit(*args, backend=None, **kwargs):
+            pass
+        for backend, message in (("other", "must be dafny or lean"), ("lean", "only --backend dafny")):
+            with self.subTest(backend=backend), patch.dict(os.environ, {"NFV_BACKEND": backend}), \
+                    patch.object(cli, "audit", lean_audit), patch.object(local, "launch") as launch, \
+                    redirect_stdout(io.StringIO()) as output:
+                code = cli.main(["local", "start", "--model", "test-model", "--benchmark",
+                                 "--authorize-inference", "--runtime", "docker"])
+            self.assertEqual(code, 1)
+            self.assertIn(message, output.getvalue())
+            launch.assert_not_called()
+
     def test_review_worker_reuses_extraction_and_audit_and_preserves_input(self):
         directory, config = self.task_directory()
         data, claim, _ = fixture()
@@ -197,12 +257,14 @@ class LocalTests(unittest.TestCase):
         config["bundle_sha256"] = hashlib.sha256(original).hexdigest()
         with patch.object(local, "preflight"), patch.object(cli, "propose", new_callable=AsyncMock,
                                                            return_value=[claim]) as extract, \
-                patch.object(cli, "audit") as audit, patch.dict(os.environ, {}, clear=False):
+                patch.object(cli, "audit") as audit, patch.dict(os.environ, {"NFV_BACKEND": "lean"}):
             local.execute(directory, config)
+            self.assertEqual(os.environ["NFV_BACKEND"], "dafny")
         self.assertEqual(input_path.read_bytes(), original)
         self.assertEqual(local.load(directory / "evidence" / "proposals.json"), [claim])
         self.assertTrue(extract.call_args.kwargs["intent_only"])
         self.assertTrue(audit.call_args.kwargs["local"])
+        self.assertNotIn("backend", audit.call_args.kwargs)
         input_path.write_text("{}", encoding="utf-8")
         with patch.object(local, "preflight"), patch.object(cli, "propose") as extract, \
                 self.assertRaisesRegex(Abstain, "input changed"):
