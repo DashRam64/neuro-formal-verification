@@ -83,7 +83,7 @@ nfv-workflow run --bundle .nfv-work\bundle.json --properties .nfv-work\propertie
 
 `run` and general `evaluate` accept `--syntax-rounds`, `--proof-rounds`,
 `--verifier-timeout`, `--[no-]simplify-refutations` and `--[no-]check-fixes`.
-`run`, general `evaluate` and `audit` accept `--backend dafny|lean`; an explicit
+`run` and general `evaluate` accept `--backend dafny|lean`; an explicit
 option overrides `NFV_BACKEND`, and an unset variable defaults to Dafny. Local Lean
 discovery uses `NFV_LEAN_PATH` or `PATH`; Actions installs the checksum-pinned
 toolchain automatically. Proof repair appends tactics to the whole frozen model;
