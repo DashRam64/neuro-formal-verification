@@ -134,8 +134,15 @@ retained paper results are unchanged.
 Merge the benchmark workflows to the host's actual default branch for cron.
 Scheduled runs resolve trusted `dev` once per sweep; manual runs use the selected
 workflow revision. Runs record that immutable SHA, dataset checksum, selected
-model and existing repair/time budgets. Benchmark model selection is separate
-from the PR reviewer's `NFV_MODEL`.
+model, backend and existing repair/time budgets. Benchmark model/backend selection
+is separate from the PR reviewer's `NFV_MODEL` and `NFV_BACKEND`.
+
+Both entry points default to **Dafny**. Manual dispatch selects `backend=dafny`
+or `backend=lean`; scheduled runs use **`NFV_BENCH_BACKEND`** (unset means `dafny`).
+Trusted setup installs only the selected pinned verifier: Dafny 4.11.0 with its
+bundled Z3, or Lean 4.19.0 with bundled Std. The selected backend is frozen in the
+prepared manifests, checked before each worker starts and revalidated against
+native evidence during publication. Unsupported values fail without fallback.
 
 Use the personal-credit `COPILOT_GITHUB_TOKEN` PAT. Source checkout and repository
 API operations use the job-scoped `GITHUB_TOKEN`; no release credential is needed.
@@ -152,10 +159,12 @@ require it. The schedules are **08:17 UTC daily** (`gpt-5.6-sol`),
 `claude-opus-5.5` and all 206 entries. A billable five-entry random pilot uses:
 
 ```text
-gh workflow run nfv-micro-bench.yml --ref dev -f entries=5 -f model=claude-opus-5.5 --repo OWNER/REPO
+gh workflow run nfv-micro-bench.yml --ref dev -f entries=5 -f model=claude-opus-5.5 -f backend=dafny --repo OWNER/REPO
 ```
 
-For model comparisons, pass the same `-f sample_seed=IDENTIFIER` with `entries=5`
+Use `-f backend=lean` for a separately approved Lean pilot. Selecting a backend
+does not authorize inference or enable the existing schedule.
+For model/backend comparisons, pass the same `-f sample_seed=IDENTIFIER` with `entries=5`
 on each dispatch and select `-f model=APPROVED_MODEL`. Seeded pilots rank entry
 identities by a stable hash, never labels, and record the seed in run metadata;
 the seed and labels do not reach inference. Empty seeds preserve random pilots;
@@ -179,16 +188,18 @@ from model requests. Exhausted annotation repairs abstain; provider/verifier
 infrastructure failures stop the worker. This benchmark omits presentation
 inference, repository-context collection and optional minimization/fix follow-ups.
 
-The publisher revalidates native evidence before scoring label-matching decisive
+The publisher revalidates native Dafny or Lean evidence before scoring label-matching decisive
 predictions (accuracy) and decisive predictions (coverage) over all 206 entries.
 **Precision** means accuracy among decisive results, or **N/A** if none, not
 incorrect-class precision. Unevaluated entries stay in the denominator;
 interrupted sweeps publish **PARTIAL** statistics and remain unsuccessful.
 Model-conditional verdicts are not source-correctness claims; original dataset
-labels are not independently proved facts.
+labels are not independently proved facts. Lean verification requires its frozen
+whole-goal proof and a separate nonempty input-domain proof; refutation requires
+the whole negation and a feasible, violating concrete witness proof.
 
 Reports retain confusion counts, abstentions, failures, timestamps, model,
-release SHA and evidence links. **AI credits (AIC)** sum per-response proxy
+backend, release SHA and evidence links. **AI credits (AIC)** sum per-response proxy
 ledger credits, including failed attempts, separately for inference and threat
 detection and combined. Missing accounting is unavailable, not zero; malformed
 usage fails. Recorded credits are not an invoice.
@@ -224,8 +235,9 @@ Dashboard and site tables expose the backend separately from the inference model
 legacy records without a backend field are Dafny. An Actions publisher can append
 a refreshed snapshot from existing archives with
 `python -m nfv_workflow.benchmark dashboard --repository OWNER/REPO`.
-This does not rerun inference, modify historical comments or admit Lean to the
-native-Dafny leaderboard.
+This does not rerun inference or modify historical comments. Only native reviewer
+evidence enters the Dafny/Lean leaderboard; separate core-runner Lean experiments
+use a different protocol and are not imported.
 Pilots, partial/failed scored sweeps and historical backfills cannot displace
 newer completed full runs. Failures before preparation remain in Actions.
 
@@ -268,9 +280,10 @@ cost uses 100 AIC per dollar. Older runs are collapsed by default.
 Missing or invalid archived statistics fail the build without deploying.
 It makes no inference calls, needs no PAT, edits no Discussions and pushes no
 repository changes. Archive statistics survive evidence-artifact expiry.
-The current native Dafny track is model-conditional, not a certificate of
-whole-source equivalence or original-domain coverage. Other backends require
-checker integration, not just a metadata label. See
+The native Dafny/Lean PR-review track is model-conditional, not a certificate of
+whole-source equivalence or original-domain coverage. Lean records identify the
+native reviewer evidence protocol; relabeling core-runner experiments is invalid.
+Other backends require checker integration, not just a metadata label. See
 [scoring and integration constraints](../paper/LEADERBOARD.md). New-tool submissions
 are not currently open.
 

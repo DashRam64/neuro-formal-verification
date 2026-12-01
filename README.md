@@ -92,7 +92,8 @@ ablation. `--attempts`, syntax/proof rounds and verifier budgets bound search.
 Results retain the frozen model, final proof and diagnostics in `model_lean`,
 `final_lean` and their transcripts. For PR code review, select Dafny (default)
 or Lean using `NFV_BACKEND`; see the [reviewer guide](workflow/README.md#choose-a-review-backend).
-The paper's retained results and the Dafny-only nightly benchmark are unchanged.
+The paper's retained results are unchanged. The nightly PR-reviewer benchmark
+also supports Dafny (default) or Lean, independently of these core-runner experiments.
 
 ### Manual GitHub Actions benchmark
 

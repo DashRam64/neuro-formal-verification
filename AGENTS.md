@@ -48,7 +48,7 @@ holes. Freeze the entire model, not just provenance-tagged lines; append only
 a separate proof of the whole goal or its negation, and inspect its kernel
 axiom dependencies. Do not route Lean through the Dafny-specific repair or
 refutation transformations. The PR reviewer selects Dafny (default) or Lean;
-the nightly benchmark remains Dafny-only.
+the nightly benchmark selects either reviewer backend and defaults to Dafny.
 
 ## Invariants
 

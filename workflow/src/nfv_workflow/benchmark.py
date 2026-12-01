@@ -41,6 +41,17 @@ CASE_ID = re.compile(r"case-[a-f0-9]{32}")
 USAGE_FIELDS = ("api_calls", "input_tokens", "output_tokens", "nano_aiu")
 DASHBOARD_TITLE = "Nightly nfv-micro-bench evaluation dashboard"
 ARCHIVE_TITLE = "Nightly nfv-micro-bench evaluation archive"
+BACKENDS = ("dafny", "lean")
+LEAN_EVIDENCE_PROTOCOL = "native-lean-pr-review-v1"
+
+
+def run_backend(run):
+    backend = run.get("backend", "dafny")
+    if run.get("tool", "nfv") != "nfv" or backend not in BACKENDS:
+        raise Abstain("Unsupported benchmark tool/backend")
+    if backend == "lean" and run.get("evidence_protocol") != LEAN_EVIDENCE_PROTOCOL:
+        raise Abstain("Lean benchmarks require the native PR-review evidence protocol")
+    return backend
 
 
 def now():
@@ -85,8 +96,11 @@ def make_case(entry, release, repo):
     return {"id": "case-" + uuid.uuid4().hex, "bundle": bundle, "properties": [proposal]}
 
 
-def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None, *, count=TOTAL, sample_seed=""):
+def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None, *, count=TOTAL,
+            sample_seed="", backend="dafny"):
     release, repo = sha(release), repository(repo)
+    if backend not in BACKENDS:
+        raise Abstain("Benchmark backend must be dafny or lean")
     if type(count) is not int or count not in ENTRY_COUNTS:
         raise Abstain("Choose a five-entry pilot or the complete 206-entry benchmark")
     if (not isinstance(sample_seed, str) or (sample_seed and (
@@ -111,8 +125,10 @@ def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None,
     run = {"repository": repo, "run_id": str(run_id), "sweep_id": f"{run_id}-{attempt}",
            "release_sha": release, "model": model, "limits": asdict(limits),
            "dataset_sha256": hashlib.sha256(Path(dataset).read_bytes()).hexdigest(),
-           "tool": "nfv", "backend": "dafny",
+           "tool": "nfv", "backend": backend,
            "started_at": now(), "total": count, "shards": shards, "billing": "personal-pat"}
+    if backend == "lean":
+        run["evidence_protocol"] = LEAN_EVIDENCE_PROTOCOL
     # Frozen dataset order alternates reference/mutant; do not expose that order.
     entries = list(entries)
     if sample_seed:
@@ -144,6 +160,7 @@ def prepared_cases(directory):
     directory = Path(directory)
     manifest = load(directory / "manifest.json")
     run = manifest["run"]
+    run_backend(run)
     sha(run["release_sha"])
     repository(run["repository"])
     limits = Limits(**run["limits"])
@@ -179,24 +196,24 @@ def prepared_cases(directory):
     return manifest, inputs
 
 
-def select(directory, shard, output, release, model, sweep):
+def select(directory, shard, output, release, model, sweep, *, backend="dafny"):
     manifest, _ = prepared_cases(directory)
     run = manifest["run"]
-    if (run["release_sha"], run["model"], run["sweep_id"]) != (release, model, sweep):
-        raise Abstain("Benchmark source/model/sweep changed after preparation")
+    if (run["release_sha"], run["model"], run["sweep_id"], run_backend(run)) != (release, model, sweep, backend):
+        raise Abstain("Benchmark source/model/sweep/backend changed after preparation")
     if type(shard) is not int or not 0 <= shard < run["shards"]:
         raise Abstain("Invalid benchmark shard")
     save(output, load(Path(directory) / "shards" / f"{shard}.json"))
 
 
-def prediction(report, case):
+def prediction(report, case, *, backend="dafny"):
     """Revalidate native acceptance; a failed verifier is never an incorrect label."""
     if report.get("completed") is not True or report["errors"]:
         raise Abstain("Benchmark audit did not complete")
-    if report.get("backend", "dafny") != "dafny" or any(
-            evidence.get("backend", "dafny") != "dafny"
+    if backend not in BACKENDS or report.get("backend", "dafny") != backend or any(
+            evidence.get("backend", "dafny") != backend
             for evidence in [*report["findings"], *report["verified"]]):
-        raise Abstain("This benchmark requires native Dafny evidence")
+        raise Abstain("Benchmark evidence backend disagrees with the frozen run")
     bundle = case["bundle"]
     claims = select_properties(case["properties"], bundle)
     if (len(claims) != 1 or report["identity"] != bundle["identity"]
@@ -214,7 +231,8 @@ def prediction(report, case):
             raise Abstain("Refutation does not match the benchmark property")
         finding = findings[0]
         if (finding["retained_assumptions"] != list(range(len(finding["translation"]["assumptions"])))
-                or finding["minimization"]):
+                or (backend == "dafny" and "minimization" not in finding)
+                or finding.get("minimization")):
             raise Abstain("Benchmark refutation unexpectedly minimized its assumptions")
         validate_finding(finding, bundle)
         return "incorrect"
@@ -235,6 +253,7 @@ def worker(payload_path, output):
         raise Abstain("Do not expose GitHub credentials to the benchmark driver")
     payload = load(payload_path)
     run = payload["run"]
+    backend = run_backend(run)
     limits = Limits(**run["limits"])
     if limits.minimize_assumptions is not False or env.get("NFV_MODEL") != run["model"]:
         raise Abstain("Benchmark model or no-minimization policy changed")
@@ -256,11 +275,11 @@ def worker(payload_path, output):
         started = time.monotonic()
         try:
             audit(directory / "proposals.json", limits, Options(False, False),
-                  render_report=False, backend="dafny")
+                  render_report=False, backend=backend)
             report = load(directory / "report.json")
             if report["limits"] != run["limits"]:
                 raise Abstain("Benchmark audit did not use the frozen PR-review budgets")
-            label = prediction(report, case)
+            label = prediction(report, case, backend=backend)
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             result["errors"].append(f"{case['id']}: {exc}")
             save(target, result)
@@ -387,7 +406,7 @@ def summarize(prepared, evidence, output, workers_succeeded=True, usage_director
             report = load(directory / "report.json")
             if report["limits"] != run["limits"]:
                 raise Abstain("Recorded audit budgets disagree with the frozen run")
-            label = prediction(report, inputs[key])
+            label = prediction(report, inputs[key], backend=run_backend(run))
             if row["prediction"] != label or row["status"] != report["properties"][0]["status"]:
                 raise Abstain("Recorded prediction disagrees with native proof evidence")
             rows[key] = {**expected[key], **row}
@@ -757,7 +776,7 @@ def write_card(records, output):
     date = utc_date(summary["publication_run_created_at"]).strftime("%Y-%m-%d")
     lines = [
         ("nfv-micro-bench | Latest completed full run", 24, 21, "#f0f6fc"),
-        (f"{date} UTC | Model: {run['model']} | {TOTAL} entries", 55, 15, "#c9d1d9"),
+        (f"{date} UTC | {run.get('backend', 'dafny')} | {run['model']} | {TOTAL} entries", 55, 15, "#c9d1d9"),
         (f"Accuracy: {percentage(summary['accuracy'])}    "
          f"Precision (decisive accuracy): {percentage(summary['answered_accuracy'])}",
          86, 15, "#79c0ff"),
@@ -779,6 +798,7 @@ def write_card(records, output):
 
 
 def publish(summary, api, repo, category):
+    run_backend(summary["run"])
     if summary["run"]["repository"] != repository(repo):
         raise Abstain("Benchmark publication repository changed")
     repo_id, category_id = publication_target(api, repo, category)
@@ -839,10 +859,12 @@ def main(argv=None):
         p.add_argument("--" + flag, required=True)
     p.add_argument("--entries", type=int, choices=ENTRY_COUNTS, default=TOTAL)
     p.add_argument("--sample-seed", default="")
+    p.add_argument("--backend", choices=BACKENDS, default="dafny")
     p = commands.add_parser("select")
     for flag in ("prepared", "out", "release-sha", "model", "sweep"):
         p.add_argument("--" + flag, required=True)
     p.add_argument("--shard", type=int, required=True)
+    p.add_argument("--backend", choices=BACKENDS, default="dafny")
     p = commands.add_parser("worker")
     p.add_argument("--payload", required=True)
     p.add_argument("--out", required=True)
@@ -875,15 +897,16 @@ def main(argv=None):
         if args.command == "prepare":
             run = prepare(args.dataset, args.out, args.release_sha, args.model,
                           args.repository, args.run_id, args.attempt, count=args.entries,
-                          sample_seed=args.sample_seed)
+                          sample_seed=args.sample_seed, backend=args.backend)
             if os.environ.get("GITHUB_OUTPUT"):
                 with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8", newline="\n") as stream:
-                    for field in ("release_sha", "model", "sweep_id"):
+                    for field in ("release_sha", "model", "sweep_id", "backend"):
                         stream.write(f"{field}={run[field]}\n")
                     stream.write("matrix=" + json.dumps({"shard": list(range(run["shards"]))}) + "\n")
             print(json.dumps(run))
         elif args.command == "select":
-            select(args.prepared, args.shard, args.out, args.release_sha, args.model, args.sweep)
+            select(args.prepared, args.shard, args.out, args.release_sha, args.model, args.sweep,
+                   backend=args.backend)
         elif args.command == "worker":
             worker(args.payload, args.out)
         elif args.command == "summarize":

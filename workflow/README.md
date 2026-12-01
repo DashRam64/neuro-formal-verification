@@ -172,6 +172,11 @@ retains native `.lean` models, proofs, diagnostics and hashes; report rendering
 and presentation refresh never rerun proofs. All assumptions stay frozen.
 Optional shorter-property and candidate-fix follow-ups are currently Dafny-only.
 
+The maintainer-only [nightly micro-benchmark](MAINTAINER.md#nightly-nfv-micro-bench)
+uses the same reviewer engine with either backend. Its dispatch `backend` input
+defaults to `dafny`; scheduled runs use `NFV_BENCH_BACKEND` (unset means `dafny`),
+independently of the PR reviewer's `NFV_BACKEND`.
+
 The Lean review value interface supports `Int`, `Nat`, `Bool` and lists of these.
 Source types, exceptional behavior and obligations must still be modeled faithfully:
 silently narrowing dynamic inputs or satisfying success properties only by matching

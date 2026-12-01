@@ -100,6 +100,19 @@ class LeaderboardTests(unittest.TestCase):
         self.assertEqual(len(data["history"]), 4)
         self.assertFalse(data["history"][2]["completed"])
 
+    def test_native_lean_and_legacy_dafny_keep_separate_model_configurations(self):
+        dafny, dafny_url = self.record()
+        lean, lean_url = self.record(124, day=14)
+        lean["run"].update(backend="lean", evidence_protocol=benchmark.LEAN_EVIDENCE_PROTOCOL)
+        data = self.data([(dafny, dafny_url), (lean, lean_url)])
+        self.assertEqual(len(data["leaderboard"]), 2)
+        self.assertEqual({row["backend"] for row in data["leaderboard"]}, {"dafny", "lean"})
+        self.assertEqual(data["latest"]["backend"], "lean")
+        self.assertEqual(data["backends"], ["dafny", "lean"])
+        html = leaderboard.render_site(data)
+        self.assertIn("<td>NFV / gpt-5.6-sol</td><td>lean</td>", html)
+        self.assertIn("native Dafny/Lean PR-review evidence", html)
+
     def test_bad_counts_metrics_links_dataset_and_unsupported_backends_fail_closed(self):
         original, url = self.record()
         mutations = [
@@ -113,6 +126,8 @@ class LeaderboardTests(unittest.TestCase):
             lambda s: s.update(ai_credits={"total": -1}),
             lambda s: s["run"].update(dataset_sha256="b" * 64),
             lambda s: s["run"].update(backend="lean"),
+            lambda s: s["run"].update(backend="lean", evidence_protocol="core-runner"),
+            lambda s: s["run"].update(backend="cbmc"),
             lambda s: s["run"].update(tool="unreviewed-tool"),
         ]
         for mutate in mutations:

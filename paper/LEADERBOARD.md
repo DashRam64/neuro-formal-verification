@@ -11,7 +11,7 @@ failed runs with archived partial statistics. Publication does not run inference
 
 ## Results and ranking
 
-The current prototype implementation lists the **native Dafny,
+The current prototype implementation lists the **native Dafny/Lean PR-review,
 model-conditional track**. `verified` means an accepted NFV proof of the complete
 supplied property, `refuted` an accepted witnessed NFV refutation, and `abstain`
 neither. Internal `correct`/`incorrect` prediction identifiers are preserved.
@@ -44,7 +44,9 @@ The nightly Actions workflow runs `gpt-5.6-sol`, `gpt-6.2-sol` and
 `claude-opus-5.5` at **08:17, 09:17 and 10:17 UTC**, respectively. Each run
 resolves the latest trusted `dev` to one immutable NFV SHA. It evaluates all
 206 entries with the shared repair/time budgets, without changing the PR
-reviewer's `NFV_MODEL`. GitHub may delay scheduled starts; non-cancelling
+reviewer's `NFV_MODEL`. Dafny is the default backend; scheduled runs select
+`NFV_BENCH_BACKEND` and manual runs select the `backend` input, independently of
+the PR reviewer's `NFV_BACKEND`. GitHub may delay scheduled starts; non-cancelling
 concurrency queues overlapping sweeps (up to 100 pending runs) without replacing
 an earlier model's queued run. Three daily runs spend more credits
 than one; see [maintainer operations](../workflow/MAINTAINER.md#nightly-nfv-micro-bench).
@@ -52,9 +54,11 @@ than one; see [maintainer operations](../workflow/MAINTAINER.md#nightly-nfv-micr
 ## Tool integrations
 
 **New-tool submissions are not currently open.** There is no tool-proposal issue
-form or public submission entry point. External-tool ingestion and a Lean checker
-are not implemented. Current rankings accept only the existing NFV native
-evidence pipeline. New backends need explicit admission/checker support; a new
+form or public submission entry point. External-tool ingestion is not implemented.
+Current rankings accept only NFV's native Dafny/Lean PR-review evidence pipeline.
+Lean proofs use kernel/axiom checks and separate input-domain or concrete-witness
+evidence; core-runner experiments do not use this protocol and are not imported.
+Other backends need explicit admission/checker support; a new
 backend string alone cannot enter the ranking. The site rejects unsupported
 tool/backend records.
 

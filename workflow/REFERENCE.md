@@ -42,7 +42,9 @@ Use `--body dafny` to switch back. Changes affect future admitted reviews;
 they do not restart an existing PR's automatic attempt. Both use the same
 model and billing configuration. Unknown backend values fail before inference.
 Lean has no Dafny fallback and does not run the optional Dafny-only follow-ups.
-The nightly benchmark remains Dafny-only and ignores this selector.
+The nightly benchmark uses an independent `backend` dispatch input (default
+`dafny`) or `NFV_BENCH_BACKEND` for scheduled runs (unset means `dafny`).
+Changing the PR reviewer's `NFV_BACKEND` does not change benchmark selection.
 
 Set the runtime release only through [activation or upgrade](ONBOARDING.md).
 `gh aw update` and `gh aw upgrade` do not update `NFV_RELEASE_SHA`.
