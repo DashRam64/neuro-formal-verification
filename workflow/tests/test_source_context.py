@@ -99,6 +99,43 @@ class SourceContextTests(unittest.TestCase):
                                      [(fn.name, fn.first, fn.declaration, fn.body, fn.last)
                                       for fn in definitions])
 
+    def test_cpp_continued_strings_preserve_function_boundaries_and_offsets(self):
+        # Shaped like Z3's src/test/qe_arith.cpp example6, which made NFV report unbalanced braces.
+        for newline in ("\n", "\r\n"):
+            with self.subTest(newline=repr(newline)):
+                source = ('static char const* example6 = "(and (<= 0 (+ x z))\\\n'
+                          '     (>= y x) \\\n'
+                          '     (<= x 1.0))";\n'
+                          '\n'
+                          'static void test(int x) {\n'
+                          '    char const* s = "later { quote";\n'
+                          '}\n').replace("\n", newline)
+                clean = mask(source, "cpp")
+                self.assertEqual(len(source), len(clean))
+                self.assertEqual([i for i, c in enumerate(source) if c == "\n"],
+                                 [i for i, c in enumerate(clean) if c == "\n"])
+                self.assertNotIn("(>= y x)", clean)
+                self.assertEqual((1, 1), (clean.count("{"), clean.count("}")))
+                definitions = functions({"text": source, "line_start": 116}, "cpp")
+                self.assertEqual([("test", 120, 120, 120, 122)],
+                                 [(fn.name, fn.first, fn.declaration, fn.body, fn.last)
+                                  for fn in definitions])
+
+    def test_c_line_comment_continues_after_backslash_newline(self):
+        source = ('// a spliced comment \\\n'
+                  'still the comment " {\n'
+                  'int changed(int n) {\n'
+                  '    return n;\n'
+                  '}\n')
+        for language in ("c", "cpp"):
+            with self.subTest(language=language):
+                clean = mask(source, language)
+                self.assertNotIn("still", clean)
+                self.assertEqual((1, 1), (clean.count("{"), clean.count("}")))
+                self.assertEqual(["changed"], [fn.name for fn in functions({"text": source}, language)])
+        # Other languages do not splice lines, so their line comments end at the newline.
+        self.assertIn("int changed", mask("// path\\\nint changed", "java"))
+
     def test_rust_continued_attribute_in_repository_context(self):
         helper = ('#![allow(dead_code, reason = "first line \\\n'
                   '    continuation")]\n'

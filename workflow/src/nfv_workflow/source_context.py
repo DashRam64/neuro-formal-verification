@@ -31,10 +31,13 @@ CPP_OPERATOR_SYMBOL = (
 CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
 CONTROL = {"if", "for", "while", "switch", "catch", "match", "with", "sizeof",
            "decltype", "noexcept", "return", "assert", "SASSERT", "VERIFY"}
-LITERAL_PREFIX = (
-    r'//[^\n]*|/\*[\s\S]*?\*/|R"(?P<delimiter>[^ ()\\\t\r\n]{0,16})\([\s\S]*?\)(?P=delimiter)"'
-    r'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`')
-LITERALS = re.compile(LITERAL_PREFIX + r"|'(?:\\.|[^'\\])*'")
+# A backslash escapes any character, including the newline of a continued literal.
+LITERAL_SUFFIX = (
+    r'|/\*[\s\S]*?\*/|R"(?P<delimiter>[^ ()\\\t\r\n]{0,16})\([\s\S]*?\)(?P=delimiter)"'
+    r'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\[\s\S]|[^`\\])*`' + r"|'(?:\\[\s\S]|[^'\\])*'")
+LITERALS = re.compile(r"//[^\n]*" + LITERAL_SUFFIX)
+# C and C++ splice backslash-newline before comments end, so a line comment continues too.
+C_LITERALS = re.compile(r"//(?:\\\r?\n|[^\n])*" + LITERAL_SUFFIX)
 RUST_LITERALS = re.compile(
     r'//[^\n]*|/\*[\s\S]*?\*/|r(?P<hashes>#{0,16})"[\s\S]*?"(?P=hashes)'
     r'|"(?:\\[\s\S]|[^"\\])*"' + r"|'(?:\\.|[^'\\\n])'")
@@ -56,7 +59,8 @@ class Function:
 
 
 def mask(source, language=None):
-    pattern = RUST_LITERALS if language == "rust" else LITERALS
+    pattern = (RUST_LITERALS if language == "rust"
+               else C_LITERALS if language in ("c", "cpp") else LITERALS)
     return pattern.sub(lambda match: "".join("\n" if c == "\n" else " " for c in match[0]), source)
 
 
