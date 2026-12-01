@@ -17,7 +17,7 @@ benchmark runs spend credits and require explicit authorization.
 | `paper/` | Paper artifact (arXiv:2608.21516): dataset, retained results, smoke replay |
 | `paper/data/nl2post_safe.json` | Main dataset; `paper/results/*.jsonl` are the retained paper runs, indexed by `paper/manifest.json` and `paper/provenance/` |
 | `tests/` | Core and artifact tests |
-| `workflow/` | `nfv-workflow` package: PR collection, Dafny refutation pipeline, publication |
+| `workflow/` | `nfv-workflow` package: PR collection, Dafny/Lean review pipeline, publication |
 | `workflow/aw.yml` | gh-aw package manifest that installs the PR reviewer |
 | `.github/workflows/nfv-pr-review.md` | The NFV PR reviewer agentic workflow (source) and its `.lock.yml` |
 | `.github/skills/nfv-pr-review/SKILL.md` | Agent skill to bootstrap, test and troubleshoot the PR reviewer in a repository |
@@ -47,7 +47,8 @@ Lean translations contain definitions and `nfv_goal : Prop` without proof
 holes. Freeze the entire model, not just provenance-tagged lines; append only
 a separate proof of the whole goal or its negation, and inspect its kernel
 axiom dependencies. Do not route Lean through the Dafny-specific repair or
-refutation transformations. The PR reviewer and nightly benchmark remain Dafny-only.
+refutation transformations. The PR reviewer selects Dafny (default) or Lean;
+the nightly benchmark remains Dafny-only.
 
 ## Invariants
 
@@ -70,6 +71,14 @@ refutation transformations. The PR reviewer and nightly benchmark remain Dafny-o
   Never drop an obligation. Preserve implication, disjunction and quantifier
   grouping. Progress counts the fixed whole review,
   not subchecks of one property.
+  Lean reviews construct the quantified goal and input domain mechanically from
+  recorded value parameters, complete property clauses and explicit assumptions.
+  Freeze all definitions after model validation and type checking, then append
+  tactic-only proofs with kernel-axiom inspection. Verification also requires a
+  nonempty-domain proof; refutation requires both the whole negation and a
+  concrete feasible, violating witness proof. Never use Dafny surgery/repairs
+  for Lean. All Lean assumptions remain frozen; optional simplification and
+  candidate-fix follow-ups are Dafny-only.
   After acceptance, optional refutation follow-ups may separately prove a
   shorter display projection and an entry-body repair of the complete property.
   They never replace or split the accepted property, weaken its domain/helpers,
@@ -135,13 +144,13 @@ refutation transformations. The PR reviewer and nightly benchmark remain Dafny-o
 - Only the workflow analysis entrypoint and `nfv-workflow evaluate` decide acceptance; agents never edit,
   summarize or add to generated report text.
 - Limits: at most 10 intended properties per PR, 6 syntax repairs and 10
-  annotation-only proof repairs per property.
+  proof repairs per property (Dafny annotation-only; Lean tactic-only).
 - Do not modify the dataset or retained results in `paper/data` and
   `paper/results`; they are checksum-pinned and marked `-text` in
   `.gitattributes`. Public docs must not reveal private provenance; keep model
   configuration generic.
 - The general (workflow) path translates C, C++, Java, C#, Go, JavaScript,
-  TypeScript, Python and Rust to **Dafny only**; CBMC is used only by the paper
+  TypeScript, Python and Rust to **Dafny or Lean**; CBMC is used only by the paper
   artifact.
 - Translation rules (`workflow/src/nfv_workflow/general_prompt.txt`,
   `general_gates.py`): every Dafny computation line carries one or more preceding
@@ -206,7 +215,7 @@ refutation transformations. The PR reviewer and nightly benchmark remain Dafny-o
   merge. Completed reports still post after merge and identify the saved source,
   not later revisions. Preserve the strict default collector CLI.
 - Flow: the reusable source-context AW session completes first. Trusted
-  pre-agent `steps:` install the pinned release, Dafny and the plugin, collect
+  pre-agent `steps:` install the pinned release, selected verifier and the plugin, collect
   the immutable PR bundle. A deterministic custom SDK driver then runs
   tool-free extraction and the complete foreground analysis inside the AWF sandbox,
   using the inference proxy without exposing real credentials.
@@ -222,7 +231,8 @@ refutation transformations. The PR reviewer and nightly benchmark remain Dafny-o
   `completed: false` until analysis finishes and cannot be published. Retain
   completed or interrupted evidence in the separate `nfv-evidence` artifact.
 - Configuration: repository variables `NFV_RELEASE_SHA` (40-hex commit of this
-  repo) and `NFV_MODEL`; default PAT billing requires `COPILOT_GITHUB_TOKEN`.
+  repo), `NFV_MODEL` and optional `NFV_BACKEND` (`dafny` default, or `lean`);
+  default PAT billing requires `COPILOT_GITHUB_TOKEN`.
   Installer `--billing organization` is explicit opt-in for organization-owned
   targets with the CLI-billing policy enabled; it sets all three
   `copilot-requests` permissions to `write` instead of `none`, without PAT

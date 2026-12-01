@@ -90,8 +90,9 @@ are retained. `unbounded` and `refute` run isolated diagnostic stages.
 Lean has no bounded mode, precondition rescue, abduction or oracle-witness
 ablation. `--attempts`, syntax/proof rounds and verifier budgets bound search.
 Results retain the frozen model, final proof and diagnostics in `model_lean`,
-`final_lean` and their transcripts. The paper's retained results and the
-Dafny-only PR reviewer and nightly benchmark are unchanged.
+`final_lean` and their transcripts. For PR code review, select Dafny (default)
+or Lean using `NFV_BACKEND`; see the [reviewer guide](workflow/README.md#choose-a-review-backend).
+The paper's retained results and the Dafny-only nightly benchmark are unchanged.
 
 ### Manual GitHub Actions benchmark
 

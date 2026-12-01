@@ -1,7 +1,7 @@
 ---
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
-description: Prototype NFV PR reviewer — sandboxed foreground Dafny analysis, posted as a PR comment
+description: Prototype NFV PR reviewer — sandboxed Dafny or Lean analysis, posted as a PR comment
 on:
   # Same-repository PRs only; inspected PR source is never executed.
   pull_request:
@@ -65,6 +65,11 @@ jobs:
       - uses: actions/setup-python@v7.0.0
         with:
           python-version: "3.12"
+      - name: Validate backend before admission or inference
+        env:
+          NFV_BACKEND: ${{ vars.NFV_BACKEND || 'dafny' }}
+        run: |
+          case "$NFV_BACKEND" in dafny|lean) ;; *) echo "::error::NFV_BACKEND must be dafny or lean"; exit 1 ;; esac
       - name: Reserve the PR's automatic attempt
         id: admit
         env:
@@ -112,9 +117,11 @@ steps:
     with:
       python-version: "3.12"
   - uses: actions/setup-dotnet@v6.0.0
+    if: vars.NFV_BACKEND == '' || vars.NFV_BACKEND == 'dafny'
     with:
       dotnet-version: "8.0.x"
   - name: Install pinned Dafny archive and select its matching bundled solver
+    if: vars.NFV_BACKEND == '' || vars.NFV_BACKEND == 'dafny'
     run: |
       set -euo pipefail
       # $RUNNER_TEMP/gh-aw is mounted read-only inside the agent sandbox.
@@ -135,6 +142,30 @@ steps:
       echo "$dafny_dir" >> "$GITHUB_PATH"
       echo "NFV_DAFNY_PATH=$dafny_dir/dafny" >> "$GITHUB_ENV"
       echo "NFV_Z3_PATH=${solvers[0]}" >> "$GITHUB_ENV"
+  - name: Select review backend
+    env:
+      NFV_BACKEND: ${{ vars.NFV_BACKEND || 'dafny' }}
+    run: |
+      set -euo pipefail
+      case "$NFV_BACKEND" in dafny|lean) ;; *) echo "::error::NFV_BACKEND must be dafny or lean"; exit 1 ;; esac
+      echo "NFV_BACKEND=$NFV_BACKEND" >> "$GITHUB_ENV"
+  - name: Install pinned Lean with bundled Std
+    if: vars.NFV_BACKEND == 'lean'
+    run: |
+      set -euo pipefail
+      tool_dir="$RUNNER_TEMP/gh-aw/nfv-tools"
+      mkdir -p "$tool_dir"
+      curl --fail --location --retry 3 \
+        https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst \
+        --output "$tool_dir/lean.tar.zst"
+      printf '%s  %s\n' \
+        6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe \
+        "$tool_dir/lean.tar.zst" | sha256sum --check -
+      tar --zstd -xf "$tool_dir/lean.tar.zst" -C "$tool_dir"
+      lean_dir="$tool_dir/lean-4.19.0-linux"
+      "$lean_dir/bin/lean" --version | grep -E '^Lean \(version 4\.19\.0,'
+      echo "$lean_dir/bin" >> "$GITHUB_PATH"
+      echo "NFV_LEAN_PATH=$lean_dir/bin/lean" >> "$GITHUB_ENV"
   - name: Install trusted plugin
     run: python -m pip install "./nfv-plugin[inference]" ./nfv-plugin/workflow
   - uses: actions/download-artifact@v8.0.1
@@ -240,7 +271,7 @@ post-steps:
 # NFV PR reviewer
 
 This is a prototype implementation of the NFV PR reviewer. The trusted custom
-SDK driver runs tool-free extraction and the complete Dafny analysis in the AWF
+SDK driver runs tool-free extraction and the complete selected-backend analysis in the AWF
 sandbox as a supervised foreground process. There is no outer model session
 responsible for waiting on shell commands or copying the report.
 
@@ -270,7 +301,14 @@ or property outcome. The driver submits only `noop`, retains the diagnostic in
 
 Findings are conditional MODEL refutations, never source-confirmed bugs.
 Verification applies only to the translated model under its stated assumptions.
-Accepted refutations additionally receive bounded, default-on shorter-property
+The repository variable `NFV_BACKEND` selects `dafny` (the default) or `lean`.
+Lean uses pinned Lean 4.19.0 with bundled Std, never a Dafny fallback. Its whole
+model and property stay frozen while separate kernel-checked proofs establish
+verification or refutation, plus nonempty input-domain or concrete-witness checks.
+Unsupported semantics are model-validation failures, not successful abstractions.
+Lean does not run assumption minimization or the optional follow-ups below.
+
+Accepted Dafny refutations additionally receive bounded, default-on shorter-property
 and model-checked candidate-fix follow-ups. The trusted plugin validates these
 separately without changing whole-property acceptance or outcome counts. The
 repository variables `NFV_SIMPLIFY_REFUTATIONS` and `NFV_CHECK_FIXES` independently

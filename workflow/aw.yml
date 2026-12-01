@@ -5,7 +5,7 @@ manifest-version: "1"
 min-version: v1.2.2
 name: NFV PR reviewer
 emoji: 🔎
-description: Prototype PR reviewer that refutes a pull request's intended properties with Dafny models (neuro-formal verification).
+description: Prototype PR reviewer that verifies or refutes intended properties with Dafny or Lean models (neuro-formal verification).
 experimental: true
 includes:
   - .github/workflows/nfv-source-context.md

@@ -213,14 +213,22 @@ def type_check(
 def run_lean(
     source: str, *, mode: str = "unbounded", unroll: int | None = None,
     timeout: float = 120.0, workdir: str | Path | None = None,
+    proposition: str | None = None,
 ) -> LeanResult:
+    """Check the exact theorem selected by trusted code, inspecting its axioms.
+
+    The default accepts only the core whole-property goal or its negation.
+    Review callers can additionally check frozen-model input-domain and witness
+    propositions without replacing any model definitions.
+    """
     if mode != "unbounded":
         raise ValueError("Lean supports unbounded kernel checking only")
     if unroll is not None:
         raise ValueError("Lean does not support loop unrolling")
     code = _code(source)
+    expected = re.escape(proposition) if proposition is not None else rf"(?:{GOAL}|Not {GOAL})"
     proofs = list(re.finditer(
-        rf"(?m)^theorem {PROOF} : (?:{GOAL}|Not {GOAL}) := by\s*\n", code))
+        rf"(?m)^theorem {PROOF} : {expected} := by\s*\n", code))
     if len(proofs) != 1 or re.search(
             r"\b(?:def|theorem|lemma|example|import)\b",
             code[proofs[0].end():] if proofs else ""):

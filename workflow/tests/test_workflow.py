@@ -1538,6 +1538,22 @@ class TemplateTests(unittest.TestCase):
         self.assertIn('echo "NFV_DAFNY_PATH=$dafny_dir/dafny" >> "$GITHUB_ENV"', source)
         self.assertNotIn("setup-dafny-action", source)
 
+    def test_review_backend_selects_pinned_toolchain_before_inference(self):
+        source, lock = self.source(), self.lock()
+        for value in (source, lock.replace('\\"', '"')):
+            self.assertIn("vars.NFV_BACKEND", value)
+            self.assertIn("NFV_BACKEND must be dafny or lean", value)
+            self.assertIn("lean-4.19.0-linux.tar.zst", value)
+            self.assertIn("6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe", value)
+            self.assertIn('echo "NFV_LEAN_PATH=$lean_dir/bin/lean" >> "$GITHUB_ENV"', value)
+            self.assertIn('echo "NFV_BACKEND=$NFV_BACKEND" >> "$GITHUB_ENV"', value)
+        self.assertIn("if: vars.NFV_BACKEND == '' || vars.NFV_BACKEND == 'dafny'", source)
+        self.assertIn("if: vars.NFV_BACKEND == 'lean'", source)
+        self.assertLess(source.index("Validate backend before admission"), source.index("Reserve the PR's"))
+        self.assertLess(source.index("Install pinned Lean"), source.index("Install trusted plugin"))
+        self.assertNotIn("vars.NFV_BACKEND", (self.template / "nfv-micro-bench-worker.md").read_text(
+            encoding="utf-8"))
+
     def test_separate_source_only_session_precedes_analysis(self):
         source, lock = self.source(), self.lock()
         worker = (self.template / "nfv-source-context.md").read_text(encoding="utf-8")

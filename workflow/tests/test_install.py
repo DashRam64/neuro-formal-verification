@@ -39,6 +39,8 @@ class FakeCLI:
         source = (SOURCE.parents[1] / path).read_text(encoding="utf-8")
         if self.case.get("missing_gate"):
             source = source.replace(INSTALL.ACTIVATION_GATE, "true")
+        if self.case.get("legacy_backend"):
+            source = source.replace("vars.NFV_BACKEND", "vars.LEGACY_UNUSED")
         if path.endswith(".lock.yml"):
             return source
         if self.case.get("organization_billing"):
@@ -156,7 +158,9 @@ class FakeCLI:
             if action == "set":
                 self.variables[name] = rest[-1]
                 return 0, ""
-            return 0, "wrong-model" if self.case.get("wrong_model_readback") else self.variables[name]
+            wrong = self.case.get("wrong_model_readback") or (
+                name == "NFV_BACKEND" and self.case.get("wrong_backend_readback"))
+            return 0, "wrong-value" if wrong else self.variables[name]
         if command == "workflow":
             if self.case.get("unregistered"):
                 return 1, "HTTP 404: Not Found"
@@ -240,6 +244,7 @@ class InstallerTests(unittest.TestCase):
         release_tag = case.pop("selected_release", None)
         model = case.pop("model", "approved-model")
         billing = case.pop("billing", None)
+        backend = case.pop("backend", None)
         root = Path(__file__).parent / ".general-scratch" / uuid.uuid4().hex
         root.mkdir(parents=True)
         self.last_root = root
@@ -271,6 +276,8 @@ class InstallerTests(unittest.TestCase):
             argv += ["--release", release_tag]
         if billing is not None:
             argv += ["--billing", billing]
+        if backend is not None:
+            argv += ["--backend", backend]
         installer = INSTALL.Installer(INSTALL.options(argv))
         installer.root = root
         fake = FakeCLI(root, phase, **case)
@@ -311,6 +318,20 @@ class InstallerTests(unittest.TestCase):
         self.assertIn(["gh", "variable", "set", "NFV_MODEL", "--repo", "owner/project",
                        "--body", "gpt-5.6-sol"], calls)
         self.assertIn(["gh", "variable", "get", "NFV_MODEL", "--repo", "owner/project"], calls)
+
+    def test_selecting_backend_sets_and_reads_it_without_activating_or_starting_review(self):
+        error, calls, _ = self.run_case(backend="lean")
+        self.assertIsNone(error)
+        self.assertIn(["gh", "variable", "set", "NFV_BACKEND", "--repo", "owner/project",
+                       "--body", "lean"], calls)
+        self.assertIn(["gh", "variable", "get", "NFV_BACKEND", "--repo", "owner/project"], calls)
+        self.assertFalse(any(call[:2] == ["gh", "workflow"] for call in calls))
+        error, calls, _ = self.run_case(backend="lean", wrong_backend_readback=True)
+        self.assertIn("Variable read-back failed: NFV_BACKEND", error)
+        self.assertFalse(any(call[:3] == ["gh", "pr", "create"] for call in calls))
+        error, calls, _ = self.run_case(backend="lean", legacy_backend=True)
+        self.assertIn("does not support --backend", error)
+        self.assertFalse(any(call[:2] == ["git", "commit"] for call in calls))
 
     def test_explicit_organization_billing_needs_no_copilot_pat(self):
         error, calls, output = self.run_case(

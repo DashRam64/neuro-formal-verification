@@ -14,12 +14,13 @@ checks and the [reviewer guide](README.md) for results and limitations.
 |---|---|
 | `NFV_RELEASE_SHA` | Full trusted 40-character NFV commit matching both installed package pins; unset until first-install post-merge activation |
 | `NFV_MODEL` | Approved Copilot model ID |
+| `NFV_BACKEND` | `dafny` (default) or `lean`; selected verifier is installed automatically |
 | `NFV_SYNTAX_ROUNDS` | 6 repairs, maximum 20 |
 | `NFV_PROOF_ROUNDS` | 10 repairs, maximum 30 |
-| `NFV_VERIFIER_TIMEOUT` | 60 seconds per Dafny call |
+| `NFV_VERIFIER_TIMEOUT` | 60 seconds per verifier call |
 | `NFV_PROPERTY_SECONDS` | 1800 seconds per property |
-| `NFV_SIMPLIFY_REFUTATIONS` | `true`; shorter checked-property follow-up |
-| `NFV_CHECK_FIXES` | `true`; model-checked candidate-fix follow-up |
+| `NFV_SIMPLIFY_REFUTATIONS` | `true`; Dafny-only shorter checked-property follow-up |
+| `NFV_CHECK_FIXES` | `true`; Dafny-only model-checked candidate-fix follow-up |
 
 Unset budgets retain defaults. Boolean flags accept `true` or `false`;
 unset or empty enables them. Properties run sequentially within a 360-minute
@@ -29,6 +30,19 @@ job timeout. Model and budget changes require approval.
 gh variable set NFV_MODEL --repo OWNER/repo --body MODEL
 gh variable get NFV_MODEL --repo OWNER/repo
 ```
+
+For an installed release supporting Lean, select one review backend:
+
+```text
+gh variable set NFV_BACKEND --repo OWNER/repo --body lean
+gh variable get NFV_BACKEND --repo OWNER/repo
+```
+
+Use `--body dafny` to switch back. Changes affect future admitted reviews;
+they do not restart an existing PR's automatic attempt. Both use the same
+model and billing configuration. Unknown backend values fail before inference.
+Lean has no Dafny fallback and does not run the optional Dafny-only follow-ups.
+The nightly benchmark remains Dafny-only and ignores this selector.
 
 Set the runtime release only through [activation or upgrade](ONBOARDING.md).
 `gh aw update` and `gh aw upgrade` do not update `NFV_RELEASE_SHA`.

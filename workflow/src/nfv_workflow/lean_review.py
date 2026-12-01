@@ -1,0 +1,351 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+"""Whole-property Lean review with immutable models and separate kernel proofs."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import textwrap
+import time
+from dataclasses import asdict
+from pathlib import Path
+
+from nfv.agent.lean_proof import install_proof
+from nfv.backends import lean
+
+from . import read_prompt
+from .check import Verifier
+from .general_gates import NAME, validate_metadata
+from .github import Abstain
+from .outcomes import ResourcesExhausted
+from .source_context import check_request, diagnostics, scoped_context
+
+TYPES = frozenset(("Int", "Nat", "Bool", "List Int", "List Nat", "List Bool"))
+CONTRACT_MARKER = "-- synth: trusted whole-property contracts\n"
+SRC = re.compile(r"^\s*--\s*src:\s*([^:]+):(\d+)\s*\|\s?(.*?)\s*$")
+SYNTH = re.compile(r"^\s*--\s*synth:\s*(.+)$")
+SYNTH_CODE = re.compile(r"(?:import Std|def nfv_(?:domain|property|goal)\b.*)")
+
+
+def parameters(translation):
+    values = translation["parameters"]
+    if not isinstance(values, list) or len(values) > 20:
+        raise Abstain("Lean entry requires at most 20 explicit value parameters")
+    names = []
+    for item in values:
+        if (not isinstance(item, dict) or set(item) != {"name", "type"}
+                or not NAME.fullmatch(item["name"]) or item["type"] not in TYPES
+                or item["name"].startswith("nfv_") or item["name"] == "result"):
+            raise Abstain("Unsupported Lean parameter; preserve source domains or report a modeling limitation")
+        names.append(item["name"])
+    if len(set(names)) != len(names) or translation["result_type"] not in TYPES:
+        raise Abstain("Duplicate Lean parameters or unsupported result type")
+    return values
+
+
+def expression(value):
+    if not isinstance(value, str) or not value.strip() or len(value) > 16000 or "\n" in value or "\r" in value:
+        raise Abstain("Lean contracts require nonempty single-line expressions")
+    if "--" in value or lean.source_issues(value) or re.search(r"\b(?:def|theorem|lemma|example|import)\b", value):
+        raise Abstain("Unsupported command or comment in a Lean contract")
+    return value
+
+
+def contracts(translation):
+    params = parameters(translation)
+    binders = "".join(f" ({p['name']} : {p['type']})" for p in params)
+    args = "".join(" " + p["name"] for p in params)
+    assumptions = translation["assumptions"]
+    if not isinstance(assumptions, list) or len(assumptions) > 20:
+        raise Abstain("Too many Lean input conditions")
+    clauses = []
+    for item in assumptions:
+        if (item.get("origin") != "inferred" or item.get("optional") is not False
+                or not isinstance(item.get("description"), str) or not item["description"].strip()):
+            raise Abstain("Lean conditions require inferred provenance; all remain frozen, not minimized")
+        clauses.append(expression(item["clause"]))
+    ensures = translation["original_ensures"]
+    if not isinstance(ensures, list) or not 1 <= len(ensures) <= 20:
+        raise Abstain("Missing complete Lean property")
+    domain = " ∧ ".join(f"({clause})" for clause in clauses) or "True"
+    prop = " ∧ ".join(f"({expression(clause)})" for clause in ensures)
+    goal = f"nfv_domain{args} → nfv_property{args} ({translation['entry_point']}{args})"
+    if params:
+        goal = f"∀{binders}, {goal}"
+    return (CONTRACT_MARKER + f"def nfv_domain{binders} : Prop := {domain}\n"
+            "-- synth: complete selected property, never a child obligation\n"
+            f"def nfv_property{binders} (result : {translation['result_type']}) : Prop := {prop}\n"
+            "-- synth: universally quantified whole property under its documented domain\n"
+            f"def nfv_goal : Prop := {goal}\n")
+
+
+def assemble(translation):
+    source = translation["model"]
+    if not isinstance(source, str) or re.search(r"\bnfv_\w+\b", lean._code(source)):
+        raise Abstain("Lean computation uses reserved NFV names")
+    return source.rstrip() + "\n" + contracts(translation)
+
+
+def validate_translation(translation, claim, bundle):
+    source, entry = translation["model"], translation["entry_point"]
+    if (not isinstance(source, str) or len(source) > 160000
+            or any(ord(char) < 32 and char not in "\n\t" for char in source)
+            or any(char in source for char in "\x85\u2028\u2029")
+            or not isinstance(entry, str) or not NAME.fullmatch(entry) or entry.startswith("nfv_")):
+        raise Abstain("Invalid or excessive Lean model")
+    issues = lean.check_model(source, entry)
+    if not issues.ok:
+        raise Abstain("Lean model-validation failure: " + "; ".join(issues.violations))
+    expected = contracts(translation)
+    if source.count(CONTRACT_MARKER) != 1 or not source.endswith(expected):
+        raise Abstain("Lean whole goal/domain differs from its trusted construction")
+    computation = source.split(CONTRACT_MARKER)[0]
+    if re.search(r"\bnfv_\w+\b", lean._code(computation)):
+        raise Abstain("Lean computation shadows trusted contracts")
+    params = parameters(translation)
+    signature = "def " + entry + "".join(f" ({p['name']} : {p['type']})" for p in params)
+    signature += f" : {translation['result_type']} :="
+    if not any(line.startswith(signature) for line in lean._code(computation).splitlines()):
+        raise Abstain("Lean entry signature differs from its recorded value parameters")
+    names = set(re.findall(r"(?m)^def (\w+)\b", lean._code(computation))) - {entry}
+    return validate_metadata(translation, claim, bundle, source, src=SRC, synth=SYNTH,
+                             synth_code=SYNTH_CODE, comment="--", helper_names=names)
+
+
+def literal(value, typ):
+    if typ == "Bool" and type(value) is bool:
+        return "true" if value else "false"
+    if typ in ("Int", "Nat") and type(value) is int and abs(value) <= 2**128 and (typ != "Nat" or value >= 0):
+        return f"({value} : {typ})"
+    if typ.startswith("List ") and isinstance(value, list) and len(value) <= 100:
+        return "([" + ", ".join(literal(item, typ[5:]) for item in value) + f"] : {typ})"
+    raise Abstain("Lean witness must give concrete type-correct values, not expressions")
+
+
+def domain_goal(translation):
+    params = parameters(translation)
+    args = "".join(" " + p["name"] for p in params)
+    binders = "".join(f" ({p['name']} : {p['type']})" for p in params)
+    return f"∃{binders}, nfv_domain{args}" if params else "nfv_domain"
+
+
+def witness_goal(translation):
+    params, witness = parameters(translation), translation["witness"]
+    if not isinstance(witness, dict) or set(witness) != {p["name"] for p in params}:
+        raise Abstain("Lean witness must bind every input exactly once")
+    args = "".join(" " + literal(witness[p["name"]], p["type"]) for p in params)
+    return f"nfv_domain{args} ∧ ¬ nfv_property{args} ({translation['entry_point']}{args})"
+
+
+def proof_source(model, tactics, proposition):
+    source = install_proof(model, tactics)
+    return source.replace("\ntheorem nfv_proof : nfv_goal := by\n",
+                          f"\ntheorem nfv_proof : {proposition} := by\n", 1)
+
+
+class Lean(Verifier):
+    extension = "lean"
+
+    def resolve(self, source, directory):
+        return self.run(source, Path(directory), operation="lean-resolve")
+
+    def prove(self, source, directory, proposition):
+        return self.run(source, Path(directory), operation="lean-prove", filter_symbol=proposition)
+
+
+def accepted(result):
+    return (result.get("outcome") == "verified" and result.get("exit_code") == 0
+            and result.get("mode") == "unbounded" and isinstance(result.get("axioms"), list)
+            and set(result["axioms"]) <= lean._AXIOMS)
+
+
+async def run_property(claim, bundle, chat, directory, limits, verifier=None):
+    from .general import LANGUAGE_GUIDES, ToolFailure, json_answer, save
+
+    verifier = verifier or Lean(limits.verifier_timeout)
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "translation.json").unlink(missing_ok=True)
+    started = time.monotonic()
+    transcript, proof_log = [], []
+    counters = {"translation_calls": 1, "syntax_repairs": 0, "proof_repairs": 0}
+    system = read_prompt("lean_prompt.txt")
+    context = {"identity": bundle["identity"], "claim": claim,
+               "language_semantics": LANGUAGE_GUIDES[claim["language"]], **scoped_context(bundle, claim)}
+    save(directory / "source-context.json", context)
+
+    def budget():
+        remaining = limits.entry_seconds - (time.monotonic() - started)
+        if remaining <= 0:
+            raise ResourcesExhausted("Lean per-property wall-time budget exhausted")
+        return remaining
+
+    def tool(result):
+        if result.get("outcome") == "tool_error":
+            raise ToolFailure("Lean execution failed: " + str(result.get("stderr") or result.get("errors"))[:2000])
+
+    async def ask(stage, request):
+        prompt = json.dumps(request, ensure_ascii=False)
+        check_request(system, prompt, stage)
+        response = await chat.ask(system, prompt, timeout=min(limits.model_timeout, budget()))
+        record = {"stage": stage, "response": response.text}
+        for field in ("model", "input_tokens", "output_tokens", "api_calls", "nano_aiu"):
+            if hasattr(response, field):
+                record[field] = getattr(response, field)
+        transcript.append(record)
+        save(directory / "model-transcript.json", transcript)
+        return json_answer(response.text)
+
+    draft = await ask("translation", {"instruction": "Translate the whole selected property into Lean.",
+                                      "source_context": context})
+    for attempt in range(limits.syntax_rounds + 1):
+        budget()
+        try:
+            translation = {**draft, "backend": "lean", "model": assemble(draft)}
+            mapped = validate_translation(translation, claim, bundle)
+            scope = context["source_scope"]
+            if not scope["first"] <= translation["source_span"][0] <= translation["source_span"][1] <= scope["last"]:
+                raise Abstain("Lean translation escapes the selected function")
+            if any(path not in context["sources"] for path in translation["required_context"]):
+                raise Abstain("Lean translation requires source outside its supplied context")
+            anchors = [(row["path"], row["line"]) for row in mapped]
+            anchors += [(item["source"]["path"], line) for item in translation["environment"]
+                        for line in item["source"]["lines"]]
+            for path, line in anchors:
+                ranges = context["sources"].get(path, {}).get("ranges", [])
+                if not any(low <= line <= high for low, high in ranges):
+                    raise Abstain("Lean provenance escapes the supplied captured source ranges")
+            if isinstance(verifier, Lean):
+                verifier.timeout = min(limits.verifier_timeout, budget())
+            result = verifier.resolve(translation["model"], directory / f"syntax-{attempt}")
+            tool(result)
+        except (Abstain, KeyError, TypeError, ValueError) as exc:
+            result = {"outcome": "audit_failure", "stderr": str(exc)}
+        save(directory / "drafts" / f"{attempt}.json", {"translation": draft, "typecheck": result})
+        if result.get("outcome") == "verified" and result.get("exit_code") == 0 and result.get("mode") == "typecheck":
+            break
+        if result.get("outcome") == "timeout":
+            raise ResourcesExhausted("Lean type checking exceeded its time budget")
+        if attempt == limits.syntax_rounds:
+            raise Abstain("Lean type-check/model-validation failure: " + str(
+                result.get("errors") or result.get("stderr") or result.get("stdout"))[:2000])
+        counters["syntax_repairs"] += 1
+        draft = await ask("syntax-repair", {
+            "instruction": "Return a complete corrected draft JSON. Preserve the immutable source property "
+                           "and all its obligations; do not narrow inputs or replace unsupported semantics "
+                           "by a successful abstraction. This is the last stage allowed to change computation.",
+            "source_context": context, "draft": draft, "typecheck": diagnostics(result)})
+    model = translation["model"]
+    save(directory / "translation.json", translation)
+    definitions = ", ".join(re.findall(r"(?m)^def (\w+)\b", lean._code(model)))
+
+    async def prove(stage, proposition, initial=None, repairs=None):
+        tactics = initial or f"simp [{definitions}]\n<;> omega"
+        attempt = 0
+        repairs = limits.proof_rounds if repairs is None else repairs
+        while True:
+            budget()
+            try:
+                source = proof_source(model, tactics, proposition)
+                if isinstance(verifier, Lean):
+                    verifier.timeout = min(limits.verifier_timeout, budget())
+                result = verifier.prove(source, directory / stage / str(attempt), proposition)
+                tool(result)
+            except ValueError as exc:
+                source = None
+                result = {"outcome": "type_error", "errors": [str(exc)]}
+            proof_log.append({"stage": stage, "proposition": proposition, "source": source, "result": result})
+            save(directory / "proof-log.json", proof_log)
+            if accepted(result):
+                return {"proposition": proposition, "tactics": tactics, "source": source, "result": result,
+                        "evidence": f"{claim['id']}/{stage}/{attempt}/model.lean",
+                        "sha256": hashlib.sha256(source.encode()).hexdigest()}
+            if attempt >= repairs or counters["proof_repairs"] >= limits.proof_rounds:
+                if result.get("outcome") == "timeout" and stage != "verification":
+                    raise ResourcesExhausted(f"Lean {stage} exceeded its verifier budget")
+                return None
+            counters["proof_repairs"] += 1
+            attempt += 1
+            response = await ask("proof-repair", {
+                "instruction": "Return ONLY {\"tactics\":\"indented Lean tactic body\"}. Never change the "
+                               "frozen model, whole property, domain, witness or theorem statement. "
+                               "Use bundled Std, no Mathlib, commands, sorry or extra axioms.",
+                "source_context": context, "frozen_model": model, "proposition": proposition,
+                "previous_tactics": tactics, "diagnostics": diagnostics(result)})
+            if not isinstance(response, dict) or set(response) != {"tactics"} or not isinstance(response["tactics"], str):
+                raise Abstain("Lean proof repair attempted to replace frozen computation or metadata")
+            tactics = response["tactics"]
+
+    positive = await prove("verification", "nfv_goal", repairs=limits.proof_rounds // 2)
+    if positive:
+        domain = await prove("input-domain", domain_goal(translation))
+        if domain is None:
+            raise Abstain("No feasible input was established for the frozen Lean domain")
+        kind, proof, checks = "conditional-model-verification", positive, {"input_domain": domain}
+    else:
+        response = await ask("witness", {
+            "instruction": "Return ONLY witness, explanation and optional presentation. Bind EVERY input "
+                           "to a concrete JSON integer, boolean or list. Do not change any frozen model metadata.",
+            "source_context": context, "translation": translation, "verification": proof_log[-1]["result"]})
+        if (not isinstance(response, dict) or not {"witness", "explanation"} <= set(response)
+                or set(response) - {"witness", "explanation", "presentation"}):
+            raise Abstain("Lean witness response attempted to replace frozen translation metadata")
+        translation = {**translation, **response}
+        statement = witness_goal(translation)
+        save(directory / "translation.json", translation)
+        witness = await prove("witness", statement)
+        if witness is None:
+            raise Abstain("The displayed Lean counterexample was not proved feasible and violating")
+        args = "".join(" " + literal(translation["witness"][p["name"]], p["type"])
+                       for p in parameters(translation))
+        tactics = ("intro h\nunfold nfv_goal at h\n"
+                   f"have violation : {statement} := by\n"
+                   + textwrap.indent(textwrap.dedent(witness["tactics"]).strip(), "  ")
+                   + f"\nexact violation.2 (h{args} violation.1)")
+        negative = await prove("refutation", "Not nfv_goal", initial=tactics)
+        if negative is None:
+            raise ResourcesExhausted("Lean whole-property refutation did not succeed")
+        kind, proof, checks = "conditional-model-refutation", negative, {"witness": witness}
+    evidence = {"kind": kind, "backend": "lean", "candidate": claim, "translation": translation,
+                "source_map": mapped, "model": proof["source"], "model_sha256": proof["sha256"],
+                "proof": proof, "checks": checks, "result": proof["result"], "evidence": proof["evidence"],
+                "retained_assumptions": list(range(len(translation["assumptions"]))),
+                "counters": counters, "limits": asdict(limits)}
+    save(directory / ("verified.json" if positive else "finding.json"), evidence)
+    return evidence
+
+
+def validate_evidence(evidence, bundle):
+    """Static trusted-publisher replay; never starts proof search or executes PR code."""
+    from .general import select_properties
+
+    claim, translation = evidence["candidate"], evidence["translation"]
+    if select_properties([claim], bundle)[0]["id"] != claim["id"]:
+        raise Abstain("Lean property identity changed")
+    mapped = validate_translation(translation, claim, bundle)
+    if translation.get("backend") != "lean" or mapped != evidence["source_map"]:
+        raise Abstain("Lean backend or source provenance changed")
+    verified = evidence["kind"] == "conditional-model-verification"
+    if not verified and evidence["kind"] != "conditional-model-refutation":
+        raise Abstain("Unexpected Lean evidence kind")
+    expected = {"input_domain": domain_goal(translation)} if verified else {"witness": witness_goal(translation)}
+    if set(evidence["checks"]) != set(expected):
+        raise Abstain("Missing Lean input-domain or witness proof")
+    records = [(evidence["proof"], "nfv_goal" if verified else "Not nfv_goal")]
+    records += [(evidence["checks"][name], goal) for name, goal in expected.items()]
+    for proof, goal in records:
+        source = proof_source(translation["model"], proof["tactics"], goal)
+        if (proof["proposition"] != goal or proof["source"] != source
+                or proof["sha256"] != hashlib.sha256(source.encode()).hexdigest()
+                or not accepted(proof["result"])):
+            raise Abstain("Lean frozen model, theorem, hash or kernel-axiom evidence changed")
+    if (evidence["model"] != evidence["proof"]["source"]
+            or evidence["model_sha256"] != evidence["proof"]["sha256"]
+            or evidence["result"] != evidence["proof"]["result"]
+            or evidence["evidence"] != evidence["proof"]["evidence"]
+            or evidence["retained_assumptions"] != list(range(len(translation["assumptions"])))):
+        raise Abstain("Lean publication differs from its accepted whole-property evidence")
+    return mapped

@@ -99,6 +99,17 @@ def right : Char := '"'
         ):
             self.assertIs(lean.run_lean(MODEL + declaration).outcome, Outcome.TYPE_ERROR)
 
+    def test_auxiliary_review_proof_requires_the_exact_trusted_statement(self):
+        statement = "Exists fun n : Int => n >= 0"
+        source = MODEL + f"\ntheorem nfv_proof : {statement} := by\n  exact ⟨0, by decide⟩\n"
+        self.assertIs(lean.run_lean(source).outcome, Outcome.TYPE_ERROR)
+        with patch.object(lean, "_check", return_value=checked(Outcome.VERIFIED)) as kernel:
+            self.assertIs(lean.run_lean(source, proposition=statement).outcome, Outcome.VERIFIED)
+            kernel.assert_called_once()
+            kernel.reset_mock()
+            self.assertIs(lean.run_lean(source, proposition="nfv_goal").outcome, Outcome.TYPE_ERROR)
+            kernel.assert_not_called()
+
     def test_axiom_inspection_is_fail_closed(self):
         proof = lean_proof.install_proof(MODEL, "intro n\nrfl")
         for output, expected in (

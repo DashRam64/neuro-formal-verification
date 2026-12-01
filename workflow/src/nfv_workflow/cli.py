@@ -7,6 +7,8 @@ import argparse
 import asyncio
 import json
 import os
+import re
+import subprocess
 from pathlib import Path
 
 from . import read_prompt
@@ -90,22 +92,44 @@ def inference_chat(model, stage):
     return WorkflowChat(model=model, concurrency=1, provider=provider)
 
 
-async def run_general(bundle, properties, output, model, limits, followup_options=None):
+def review_backend(backend=None):
+    selected = backend if backend is not None else (os.environ.get("NFV_BACKEND") or "dafny")
+    if selected not in ("dafny", "lean"):
+        raise Abstain("NFV_BACKEND / --backend must be dafny or lean")
+    return selected
+
+
+def require_backend(backend=None):
+    """Preflight before any billable translation; no implicit backend fallback."""
+    from nfv.shared.config import DAFNY_PATH, LEAN_PATH
+    selected = review_backend(backend)
+    if not (LEAN_PATH if selected == "lean" else DAFNY_PATH):
+        raise Abstain(f"Install {'Lean 4.19.0' if selected == 'lean' else 'Dafny'} before starting billable model translation")
+    if selected == "lean":
+        try:
+            version = subprocess.run([LEAN_PATH, "--version"], capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise Abstain("Lean preflight failed before inference: " + str(exc)) from exc
+        if version.returncode or not re.match(r"^Lean \(version 4\.19\.0,", version.stdout):
+            raise Abstain("Lean reviews require Lean 4.19.0 with bundled Std; no backend fallback")
+    return selected
+
+
+async def run_general(bundle, properties, output, model, limits, followup_options=None, *, backend=None):
     from .general import run, select_properties
     from .followups import Options, run as run_followups
     options = followup_options if followup_options is not None else Options.from_env()
+    backend = review_backend(backend)
     (Path(output) / "followups.json").unlink(missing_ok=True)
     if not select_properties(properties, bundle, rejected=[]):
         # Nothing valid to translate; run records each rejected property's audit failure.
-        return await run(bundle, properties, output, None, limits)
+        return await run(bundle, properties, output, None, limits, backend=backend)
     if not model:
         raise Abstain("General translation/repair requires an explicitly configured model")
-    from nfv.shared.config import DAFNY_PATH
-    if not DAFNY_PATH:
-        raise Abstain("Install Dafny before starting billable model translation")
+    require_backend(backend)
     async with inference_chat(model, "general") as chat:
-        report = await run(bundle, properties, output, chat, limits)
-        if report.get("completed") is True and not report["errors"] and report["findings"]:
+        report = await run(bundle, properties, output, chat, limits, backend=backend)
+        if backend == "dafny" and report.get("completed") is True and not report["errors"] and report["findings"]:
             await run_followups(report, bundle, chat, output, limits, options)
         return report
 
@@ -190,7 +214,7 @@ def audit_limits(env=None):
         raise Abstain(str(exc)) from exc
 
 
-def audit(proposals_path, limits, followup_options=None, *, render_report=True):
+def audit(proposals_path, limits, followup_options=None, *, render_report=True, backend=None):
     """Audit entry point: all inputs are fixed by trusted collection/extraction steps."""
     from .general import Limits
     from .publish import comment
@@ -209,6 +233,8 @@ def audit(proposals_path, limits, followup_options=None, *, render_report=True):
     save(output / "proposals.json", proposals)
     limits = limits if isinstance(limits, Limits) else Limits(*limits)
     extra = {"followup_options": followup_options} if followup_options is not None else {}
+    if backend is not None:
+        extra["backend"] = review_backend(backend)
     report = asyncio.run(run_general(bundle, proposals, output, model, limits, **extra))
     if report["errors"] or report.get("completed") is not True:
         raise Abstain("NFV audit incomplete: " + "; ".join(report["errors"] or ["analysis interrupted"]))
@@ -243,7 +269,7 @@ def audit(proposals_path, limits, followup_options=None, *, render_report=True):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Conditional Dafny model analysis; no source execution")
+    parser = argparse.ArgumentParser(description="Conditional Dafny or Lean model analysis; no source execution")
     commands = parser.add_subparsers(dest="command", required=True)
     p = commands.add_parser("collect", help="Capture merged-PR event source and commentary using read-only API")
     p.add_argument("--event", required=True)
@@ -277,7 +303,9 @@ def main(argv=None):
     p.add_argument("--bundle", required=True)
     p.add_argument("--model", required=True)
     p.add_argument("--out", required=True)
-    p = commands.add_parser("run", help="Dafny-only verification followed by conditional model refutation")
+    p = commands.add_parser("run", help="Verification followed by conditional model refutation")
+    p.add_argument("--backend", choices=("dafny", "lean"), default=None,
+                   help="Verifier (default: NFV_BACKEND, or dafny)")
     p.add_argument("--bundle", required=True)
     p.add_argument("--properties", required=True)
     p.add_argument("--model", required=True)
@@ -291,6 +319,7 @@ def main(argv=None):
     p.add_argument("--proposals", required=True)
     p.add_argument("--out", required=True)
     p = commands.add_parser("evaluate", help="Fresh trusted collection and checking of AW output")
+    p.add_argument("--backend", choices=("dafny", "lean"), default=None)
     p.add_argument("--event", required=True)
     p.add_argument("--submission", required=True)
     p.add_argument("--out", required=True)
@@ -301,6 +330,7 @@ def main(argv=None):
     p.add_argument("--verifier-timeout", type=int, default=60)
     followup_arguments(p)
     p = commands.add_parser("audit", help="Agent-sandbox run on the trusted bundle; writes a PR review")
+    p.add_argument("--backend", choices=("dafny", "lean"), default=None)
     p.add_argument("--proposals", required=True)
     followup_arguments(p)
     p = commands.add_parser("present", help="Agent reverse-mapping of accepted evidence; no proof rerun or publication")
@@ -365,6 +395,8 @@ def main(argv=None):
             limits = Limits(args.syntax_rounds, args.proof_rounds, args.verifier_timeout)
             options = followup_options(args)
             extra = {"followup_options": options} if options is not None else {}
+            if args.backend is not None:
+                extra["backend"] = args.backend
             report = asyncio.run(run_general(load(args.bundle), load(args.properties), args.out, args.model, limits, **extra))
             print(json.dumps({"findings": len(report["findings"]), "errors": report["errors"]}))
             if report["errors"]:
@@ -386,8 +418,12 @@ def main(argv=None):
                 limits = Limits(args.syntax_rounds, args.proof_rounds, args.verifier_timeout)
                 options = followup_options(args)
                 extra = {"followup_options": options} if options is not None else {}
+                if args.backend is not None:
+                    extra["backend"] = args.backend
                 report = asyncio.run(run_general(bundle, proposals, output, args.model, limits, **extra))
             else:
+                if review_backend(args.backend) != "dafny":
+                    raise Abstain("The legacy scalar checker supports Dafny only; use --mode general for Lean")
                 report = check(bundle, proposals, output)
             has_findings = bool(report["findings"]) and not report["errors"]
             if os.environ.get("GITHUB_OUTPUT"):
@@ -397,7 +433,7 @@ def main(argv=None):
             if report["errors"]:
                 return 1
         elif args.command == "audit":
-            summary = audit(args.proposals, audit_limits(), followup_options(args))
+            summary = audit(args.proposals, audit_limits(), followup_options(args), backend=args.backend)
             print(json.dumps(summary))
             if summary["errors"]:
                 return 1

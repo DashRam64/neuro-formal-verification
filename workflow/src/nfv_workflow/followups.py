@@ -197,6 +197,8 @@ def check_fix(finding, bundle, value, directory, verifier):
 
 
 def validate_artifact(artifact, report, bundle):
+    if report.get("backend", "dafny") != "dafny":
+        raise Abstain("Optional simplification and candidate-fix follow-ups support Dafny only")
     validate_report(report, bundle)
     if (not isinstance(artifact, dict)
             or artifact.get("schema") != 1 or artifact.get("kind") != "refutation-followups"
@@ -272,6 +274,8 @@ def validate_artifact(artifact, report, bundle):
 
 
 async def run(report, bundle, chat, output, limits, options=None, verifier=None):
+    if report.get("backend", "dafny") != "dafny":
+        raise Abstain("Optional simplification and candidate-fix follow-ups support Dafny only")
     options = options or Options()
     validate_report(report, bundle)
     before = digest(report), digest(bundle)

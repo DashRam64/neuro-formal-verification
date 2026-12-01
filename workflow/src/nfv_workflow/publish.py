@@ -26,10 +26,16 @@ def text(value):
     return re.sub(r"([\\`*_{}\[\]()#!|])", r"\\\1", value)
 
 
-def dafny_block(source):
+def dafny_block(source, language="dafny"):
     longest = max((len(x) for x in re.findall(r"`+", source)), default=0)
     fence = "`" * max(3, longest + 1)
-    return fence + "dafny\n" + source.rstrip() + "\n" + fence
+    return fence + language + "\n" + source.rstrip() + "\n" + fence
+
+
+def model_evidence(evidence):
+    if evidence.get("backend") == "lean":
+        return "Lean", evidence["model"], evidence["model_sha256"], "lean"
+    return "Dafny", evidence["dafny"], evidence["dafny_sha256"], "dafny"
 
 
 LABEL = "NFV-formal-review"
@@ -122,12 +128,16 @@ def source_calls(finding):
     """Connect helper calls to their source-tagged declarations, without executing code."""
     declarations, calls = {}, []
     owner = None
+    is_lean = finding.get("backend") == "lean"
     for row in finding["source_map"]:
-        declaration = re.match(r"(?:ghost\s+)?(?:method|function|predicate|lemma)\s+(\w+)\s*\(",
+        declaration = re.match(r"def\s+(\w+)(?:\s|:)" if is_lean else
+                               r"(?:ghost\s+)?(?:method|function|predicate|lemma)\s+(\w+)\s*\(",
                                row["model"])
         if declaration:
             owner = declaration[1]
             declarations[owner] = row
+            if is_lean and ":=" in row["model"]:
+                calls.append((owner, {**row, "model": row["model"].split(":=", 1)[1]}))
         else:
             calls.append((owner, row))
     helpers = {item["name"] for item in finding["translation"].get("environment", [])}
@@ -138,7 +148,8 @@ def source_calls(finding):
             continue
         for name in sorted(helpers):
             key = (owner, row["path"], row["line"], name)
-            if re.search(r"\b" + re.escape(name) + r"\s*\(", code) and key not in seen:
+            if (re.search(r"\b" + re.escape(name) + (r"\b" if is_lean else r"\s*\("), code)
+                    and key not in seen and owner in declarations and name in declarations):
                 result.append((declarations[owner], row, declarations[name]))
                 seen.add(key)
     return declarations, result
@@ -220,6 +231,7 @@ def general_section(index, finding, bundle, repo, commit, presentation=None, com
     from .general import validate_finding
     validate_finding(finding, bundle)
     claim, translation = finding["candidate"], finding["translation"]
+    backend_name, model, model_hash, model_language = model_evidence(finding)
     has_presentation = presentation is not None or "presentation" in translation
     presentation = presentation if presentation is not None else translation.get("presentation")
     explanation = translation["explanation"]
@@ -278,8 +290,8 @@ def general_section(index, finding, bundle, repo, commit, presentation=None, com
                 helper["description"] for helper in translation.get("environment", [])) or "None."),
             "**Source:** " + source_link(claim["path"], *span, repo, commit),
             *mapping_details,
-            f"Evidence: {code_span(finding['evidence'])}; SHA-256 {code_span(finding['dafny_sha256'])}.",
-            "Source, specifications and full Dafny are retained in the linked run artifact.",
+            f"Evidence: {code_span(finding['evidence'])}; SHA-256 {code_span(model_hash)}.",
+            f"Source, specifications and full {backend_name} are retained in the linked run artifact.",
         ]
     lines.extend([
         "<details><summary>Details</summary>\n",
@@ -287,16 +299,19 @@ def general_section(index, finding, bundle, repo, commit, presentation=None, com
     ])
     removed = [value["description"] for i, value in enumerate(translation["assumptions"])
                if i not in finding["retained_assumptions"]]
-    details = ["<details><summary>Minimized Dafny</summary>\n"]
+    details = [f"<details><summary>{'Frozen Lean and proof' if model_language == 'lean' else 'Minimized Dafny'}</summary>\n"]
+    if model_language == "lean":
+        details.append("**Model input types:** " + text(", ".join(
+            f"{item['name']}: {item['type']}" for item in translation["parameters"]) or "No parameters."))
     if has_presentation:
         details.extend(["**Source presentation (agent-inferred)**", *mapping_details])
     if removed:
         details.append("Dropped while minimizing: " + text("; ".join(removed)))
     details.extend([
         f"Repairs: {finding['counters']['syntax_repairs']} syntax, "
-        f"{finding['counters']['proof_repairs']} annotation. "
-        f"{code_span(finding['evidence'])}, SHA-256 {code_span(finding['dafny_sha256'])}.",
-        dafny_block(finding["dafny"]),
+        f"{finding['counters']['proof_repairs']} {'tactic' if model_language == 'lean' else 'annotation'}. "
+        f"{code_span(finding['evidence'])}, SHA-256 {code_span(model_hash)}.",
+        dafny_block(model, model_language),
         "</details>",
         "</details>",
     ])
@@ -319,7 +334,10 @@ def checked_findings(report, bundle, evidence_url):
         raise Abstain("Synthetic or non-PR source identities cannot be published")
     if ident.get("merged") and not ident.get("merge_sha"):
         raise Abstain("Merged pull request identity lacks its merge commit")
-    if len(findings) > 10 or any(not accepted(x["result"]) for x in findings):
+    from .lean_review import accepted as lean_accepted
+    if len(findings) > 10 or any(
+            not (lean_accepted(x["result"]) if x.get("backend") == "lean" else accepted(x["result"]))
+            for x in findings):
         raise Abstain("Unaccepted or excessive findings")
     return findings
 
@@ -484,10 +502,17 @@ def analysis_comment(report, bundle, evidence_url, presentation=None, followups=
         mappings = validate_artifact(presentation, report, bundle)
     enrichments = {}
     if followups is not None:
+        if report.get("backend") == "lean":
+            raise Abstain("Dafny follow-ups cannot be attached to a Lean review")
         from .followups import validate_artifact as validate_followups
         enrichments = validate_followups(followups, report, bundle)
     repo, commit = repository(ident["repository"]), sha(ident["source_sha"])
     verified = {item["candidate"]["id"]: item for item in report.get("verified", [])}
+    backend = report.get("backend", "dafny")
+    if backend not in ("dafny", "lean") or any(
+            item.get("backend", "dafny") != backend
+            for item in [*report["findings"], *report.get("verified", [])]):
+        raise Abstain("Report backend differs from its accepted evidence")
     for item in verified.values():
         validate_verification(item, bundle)
     findings = {item["candidate"]["id"]: item for item in report["findings"]}
@@ -510,6 +535,10 @@ def analysis_comment(report, bundle, evidence_url, presentation=None, followups=
         "not proofs of source-code correctness or confirmed source bugs.**",
         " · ".join(f"{status}: {counts[status]}" for status in OUTCOMES),
     ]
+    if backend == "lean":
+        lines.append("**Backend: Lean 4.** Complete-property kernel proofs include separate input-domain "
+                     "or concrete-witness checks. Assumptions stay frozen; optional simplification "
+                     "and candidate-fix follow-ups are not supported.")
     if report.get("selection_omissions"):
         lines.append(f"**Selection limit:** {len(report['selection_omissions'])} additional candidate "
                      "checks were not selected within the ten-property budget.")
@@ -543,12 +572,13 @@ def analysis_comment(report, bundle, evidence_url, presentation=None, followups=
                    for key in ("path", "lines", "property", "quote", "origin")):
                 raise Abstain("Displayed verified property differs from its checked evidence")
             translation = evidence["translation"]
+            backend_name, _, model_hash, model_language = model_evidence(evidence)
             conditions = [condition["description"] for condition in translation["assumptions"]]
             lines.append("The property was verified for the translated model.")
             label = "Captured source (inferred property)" if evidence["candidate"].get("origin") == "source" else "Quoted intention"
             assumptions = "**Assumptions:** " + text("; ".join(conditions) or "No additional input restrictions.")
             evidence_line = (f"Evidence: {code_span(evidence['evidence'])}; "
-                             f"SHA-256 {code_span(evidence['dafny_sha256'])}.")
+                             f"SHA-256 {code_span(model_hash)}.")
             details = [
                 "<details><summary>Verification details</summary>\n",
                 f"**{label}:** " + text(evidence["candidate"]["quote"]),
@@ -557,16 +587,21 @@ def analysis_comment(report, bundle, evidence_url, presentation=None, followups=
             if translation.get("environment"):
                 details.append("**Environment models:** " + text("; ".join(
                     helper["description"] for helper in translation["environment"])))
+            if model_language == "lean":
+                details.append("**Model input types:** " + text(", ".join(
+                    f"{parameter['name']}: {parameter['type']}" for parameter in translation["parameters"])
+                    or "No parameters."))
             details.extend([
                 "**Checked property:**\n\n" + dafny_block(
-                    "\n".join("ensures " + clause for clause in translation["original_ensures"])),
+                    "\n".join(("" if model_language == "lean" else "ensures ") + clause
+                              for clause in translation["original_ensures"]), model_language),
                 evidence_line,
-                "The full verified Dafny is retained in the linked run artifact.",
+                f"The full verified {backend_name} is retained in the linked run artifact.",
                 "</details>",
             ])
             compact_sections.append((status, len(lines), "\n\n".join([
                 assumptions, evidence_line,
-                "Full verification details and the full verified Dafny are retained in the linked run artifact.",
+                f"Full verification details and the full verified {backend_name} are retained in the linked run artifact.",
             ])))
             lines.append("\n\n".join(details))
         elif item.get("diagnostic"):

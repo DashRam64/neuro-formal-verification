@@ -57,7 +57,7 @@ agent setup guidance is in the [NFV skill](../.github/skills/nfv-pr-review/SKILL
 ## Local commands and model configuration
 
 Use a trusted NFV checkout at the intended immutable release, Python 3.11+,
-an authenticated Copilot CLI, **Dafny 4.11.0 / Z3 4.12.1**, and the release's
+an authenticated Copilot CLI, **Dafny 4.11.0 / Z3 4.12.1** or **Lean 4.19.0**, and the release's
 `github-copilot-sdk==1.0.4`. From that checkout:
 
 ```powershell
@@ -83,6 +83,15 @@ nfv-workflow run --bundle .nfv-work\bundle.json --properties .nfv-work\propertie
 
 `run` and general `evaluate` accept `--syntax-rounds`, `--proof-rounds`,
 `--verifier-timeout`, `--[no-]simplify-refutations` and `--[no-]check-fixes`.
+`run`, general `evaluate` and `audit` accept `--backend dafny|lean`; an explicit
+option overrides `NFV_BACKEND`, and an unset variable defaults to Dafny. Local Lean
+discovery uses `NFV_LEAN_PATH` or `PATH`; Actions installs the checksum-pinned
+toolchain automatically. Proof repair appends tactics to the whole frozen model;
+the ten-repair default is shared across verification, domain and witness/refutation
+checks, with at most half allocated to the initial verification attempt.
+All Lean models and kernel/axiom diagnostics are retained in native `.lean` evidence.
+Optional shorter-property/candidate-fix searches remain Dafny-only.
+
 `evaluate` collects fresh source and checks an AW submission; `check` is the
 offline, restricted scalar path. Use each command's `--help` for arguments.
 
