@@ -146,6 +146,12 @@ require it. The schedules are **08:17 UTC daily** (`gpt-5.6-sol`),
 gh workflow run nfv-micro-bench.yml --ref dev -f entries=5 -f model=gpt-5.6-sol --repo OWNER/REPO
 ```
 
+For model comparisons, pass the same `-f sample_seed=IDENTIFIER` with `entries=5`
+on each dispatch and select `-f model=APPROVED_MODEL`. Seeded pilots rank entry
+identities by a stable hash, never labels, and record the seed in run metadata;
+the seed and labels do not reach inference. Empty seeds preserve random pilots;
+full sweeps reject a seed. Use one fixed sample chosen before reading results.
+
 Pilots report a denominator of five, not full-dataset accuracy. A full sweep
 uses 26 shards of at most eight entries, with up to ten active six-hour workers.
 The three daily sweeps can consume substantial personal credits; there is
@@ -249,7 +255,8 @@ repository changes. Archive statistics survive evidence-artifact expiry.
 The current native Dafny track is model-conditional, not a certificate of
 whole-source equivalence or original-domain coverage. Other backends require
 checker integration, not just a metadata label. See
-[tool submissions and scoring](../paper/LEADERBOARD.md).
+[scoring and integration constraints](../paper/LEADERBOARD.md). New-tool submissions
+are not currently open.
 
 For `microsoft/neuro-formal-verification`, a repository administrator must enable
 **Settings > Pages > Build and deployment > Source: GitHub Actions**. The existing

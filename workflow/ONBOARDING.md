@@ -8,7 +8,8 @@ See [FAQ](FAQ.md) for access and troubleshooting, [configuration](REFERENCE.md#c
 for variables, and [PRIVACY](../PRIVACY) for data handling.
 
 1. **Prepare.** Install Git, GitHub CLI and Python 3.10+.
-   Authenticate GitHub CLI and choose an approved Copilot model available to your account.
+   Authenticate GitHub CLI and confirm access to the default model,
+   `claude-opus-5.5`, or choose another approved Copilot model available to your account.
    Use any coding agent (e.g. Copilot CLI).
    Start in a clean checkout of the target repository's default branch, with
    permission to manage Actions, secrets and variables. NFV releases are publicly
@@ -33,12 +34,12 @@ for variables, and [PRIVACY](../PRIVACY) for data handling.
    https://github.com/microsoft/neuro-formal-verification/blob/dev/workflow/ONBOARDING.md
 
    Target repository: OWNER/repo
-   Model: MODEL
+   Model: claude-opus-5.5
    Billing: pat
    NFV release: latest stable
    ```
 
-   Replace the repository and model; change billing only if approved. You may
+   Replace the repository; change the model or billing only if approved. You may
    name an explicit published stable release tag instead of `latest stable`.
    The agent follows [release selection](#select-a-release), uses the selected
    release's `workflow/install.py --ref <SHA>` and its required gh-aw version,

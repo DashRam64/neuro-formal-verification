@@ -84,10 +84,13 @@ def make_case(entry, release, repo):
     return {"id": "case-" + uuid.uuid4().hex, "bundle": bundle, "properties": [proposal]}
 
 
-def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None, *, count=TOTAL):
+def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None, *, count=TOTAL, sample_seed=""):
     release, repo = sha(release), repository(repo)
     if type(count) is not int or count not in ENTRY_COUNTS:
         raise Abstain("Choose a five-entry pilot or the complete 206-entry benchmark")
+    if (not isinstance(sample_seed, str) or (sample_seed and (
+            count != 5 or not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", sample_seed)))):
+        raise Abstain("A sample seed is a 1..80 character identifier for five-entry pilots only")
     if (not isinstance(model, str) or not model.strip() or model != model.strip()
             or len(model) > 200 or any(ord(char) < 32 for char in model)):
         raise Abstain("Use an explicitly configured benchmark model")
@@ -110,7 +113,12 @@ def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None,
            "started_at": now(), "total": count, "shards": shards, "billing": "personal-pat"}
     # Frozen dataset order alternates reference/mutant; do not expose that order.
     entries = list(entries)
-    random.SystemRandom().shuffle(entries)
+    if sample_seed:
+        # Rank identities, never labels, to repeat a label-blind sample across models.
+        entries.sort(key=lambda entry: digest([sample_seed, entry["entry_id"]]))
+        run["sample_seed"] = sample_seed
+    else:
+        random.SystemRandom().shuffle(entries)
     entries = entries[:count]
     output = Path(output)
     if output.exists():
@@ -808,6 +816,7 @@ def main(argv=None):
     for flag in ("dataset", "out", "release-sha", "model", "repository", "run-id", "attempt"):
         p.add_argument("--" + flag, required=True)
     p.add_argument("--entries", type=int, choices=ENTRY_COUNTS, default=TOTAL)
+    p.add_argument("--sample-seed", default="")
     p = commands.add_parser("select")
     for flag in ("prepared", "out", "release-sha", "model", "sweep"):
         p.add_argument("--" + flag, required=True)
@@ -841,7 +850,8 @@ def main(argv=None):
     try:
         if args.command == "prepare":
             run = prepare(args.dataset, args.out, args.release_sha, args.model,
-                          args.repository, args.run_id, args.attempt, count=args.entries)
+                          args.repository, args.run_id, args.attempt, count=args.entries,
+                          sample_seed=args.sample_seed)
             if os.environ.get("GITHUB_OUTPUT"):
                 with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8", newline="\n") as stream:
                     for field in ("release_sha", "model", "sweep_id"):

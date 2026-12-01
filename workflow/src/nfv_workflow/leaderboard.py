@@ -142,7 +142,6 @@ def leaderboard_data(records, repo, dataset_hash):
 def render_site(data):
     repo = data["repository"]
     home = f"https://github.com/{repo}"
-    guide = home + "/blob/dev/paper/LEADERBOARD.md"
 
     def link(url, label):
         return f'<a href="{escape(url, quote=True)}">{escape(str(label))}</a>'
@@ -211,7 +210,8 @@ summary {{ cursor: pointer; }}
 NFV proofs and NFV refutations concern translated models under stated assumptions, not source-correctness proofs
 or confirmed source bugs. Inherited correct/incorrect labels are not independently proved ground truth.
 This track does not certify whole-file semantic equivalence or original-domain coverage.
-Lean and independently submitted tool results require an approved checker before ranking.</p>
+Other backends require an approved checker before ranking.
+New-tool submissions are not currently open.</p>
 <section id="leaderboard"><h2>Leaderboard</h2>
 <p>{escape(data["selection"])} Active models: {escape(", ".join(MODELS))}.
 Other historical models remain in collapsed run history. Rankings use F1, then coverage and recency.
@@ -240,25 +240,7 @@ Archived statistics persist, but Actions evidence artifacts expire. An expired e
 The site refreshes after the nightly Actions workflow completes, without rerunning inference.
 Failures before statistics publication remain visible in {link(home + "/actions/workflows/nfv-micro-bench.yml", "Actions")}.</p>
 {table(data["history"])}</details></section>
-<section id="submit"><details><summary>Submit a new tool</summary>
-<p>Interested in contributing a tool? The {link(guide, "public submission guide")}
-describes the proposed process; no registration is needed to read it.</p>
-<ol><li>Describe the tool: include its repository, license, immutable release/container digest, Dafny or Lean version,
-model/configuration, resource limits and a reproducible adapter command.</li>
-<li>Run the frozen 206-entry benchmark on your infrastructure, withholding inherited labels,
-reference/mutant identities and pair information from inference. Return one
-<code>verified</code>, <code>refuted</code> or <code>abstain</code> record per entry.</li>
-<li>Attach a durable, checksummed evidence bundle with formal programs, proofs, exact source mappings,
-all preconditions, witnesses, tool versions, logs, budgets and usage. Never include credentials.</li>
-<li>Maintainers review the adapter and independently recheck evidence before adding a tool to a supported track.
-Registration is not automatic execution, acceptance or a paid-run authorization.
-There is currently no automatic external-tool ingestion or Lean leaderboard checker.</li></ol>
-<p>Additional preconditions must be disclosed with a checked input-domain witness.
-Original-domain and strengthened-domain submissions must be identified separately;
-a restricted-domain verification is not a full-domain proof.
-Every source line needs a mapping or explicit non-executable classification.
-Mappings establish provenance, not semantic equivalence.
-See the {link(guide, "submission protocol and artifact layout")}.</p></details></section></main>
+</main>
 <footer><p>Generated deterministically from validated, Actions-owned benchmark archives.
 No inference, source execution or proof execution occurs during site generation.</p></footer>
 </body></html>

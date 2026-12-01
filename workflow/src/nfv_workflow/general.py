@@ -238,7 +238,9 @@ async def run_property(claim, bundle, chat, directory, limits, verifier):
     counters["translation_calls"] += 1
     translation = await ask("translation", "Translate this whole conjecture for verification first. "
                             "Preserve every part in the entry postconditions; do not add or split properties. "
-                            "A failing witness is not required.\n" + encoded_context)
+                            "A failing witness is not required. Return exactly one bare JSON object "
+                            "with the translation schema, no Markdown, preamble, postscript or reasoning "
+                            "outside JSON strings.\n" + encoded_context)
     if not isinstance(translation, dict):
         raise Abstain("Translation must be a structured artifact")
     current = translation["model"]
@@ -321,7 +323,13 @@ async def run_property(claim, bundle, chat, directory, limits, verifier):
                            "to match. Preserve every part of the whole conjecture, including all "
                            "conjuncts and entry postconditions. Never drop an obligation or decompose "
                            "the property into child checks. This is draft formalization, not proof repair. The first "
-                           "fully audited, type-checked translation will be frozen before verification.",
+                           "fully audited, type-checked translation will be frozen before verification. "
+                           "Use the diagnostic to fix its root cause, not just the cited token. "
+                           "Keep each callable signature (including returns/result type) on one line, "
+                           "each complete contract on one line without a semicolon, and its opening "
+                           "brace alone on a later line. Empty metadata collections are [], never null. "
+                           "Return exactly one bare JSON object, no Markdown, preamble, postscript or "
+                           "reasoning outside JSON strings.",
             "source_context": context, "metadata": {k: v for k, v in translation.items() if k != "model"},
             "current_model": current, "typecheck": diagnostics(result),
         }, ensure_ascii=False))
@@ -364,7 +372,16 @@ async def run_property(claim, bundle, chat, directory, limits, verifier):
         witness = await ask("witness", json.dumps({
             "instruction": "Verification did not succeed. Propose a concrete counterexample for "
                            "the frozen model. Return witness, explanation, and optional presentation. "
-                           "Never change the model, property, assumptions or environment contracts.",
+                           "Never change the model, property, assumptions or environment contracts. "
+                           "The witness is an object containing EVERY entry input name with a concrete "
+                           "JSON integer, boolean, or list matching its exact Dafny type. No nulls, "
+                           "symbolic expressions, output parameters or extra keys. Choose inputs that "
+                           "satisfy all frozen requires and falsify the complete original postcondition. "
+                           "If you cannot supply a counterexample, return "
+                           "{\"failure\":\"resources exhausted\",\"diagnostic\":\"specific reason\"}; "
+                           "do not return a null witness or invent inputs. Omit unused presentation. "
+                           "Return exactly one bare JSON object, no Markdown, preamble, postscript or "
+                           "reasoning outside JSON strings.",
             "source_context": context, "translation": translation,
             "verification": diagnostics(positive),
         }, ensure_ascii=False))
@@ -398,7 +415,16 @@ async def run_property(claim, bundle, chat, directory, limits, verifier):
             "instruction": "Return ONLY {\"annotations\":[{\"after\":FROZEN_LINE_NUMBER,\"text\":\"invariant ...\"}]}. "
                            "The list REPLACES the previous annotation plan. Only single-line assert (ending ;), "
                            "invariant, and decreases annotations are permitted. No computation, contracts, "
-                           "goal, witness, declarations, or original source changes. No full-model response.",
+                           "goal, witness, declarations, or original source changes. No full-model response. "
+                           "Use line numbers from frozen_model_lines, never diagnostic or previously "
+                           "annotated model line numbers. 'after' must name a non-comment code line: "
+                           "put invariants/decreases after a while header or its existing loop annotations, "
+                           "before the loop's opening brace; put asserts inside a body before the use "
+                           "that needs the fact. Include every still-needed prior annotation in the "
+                           "replacement list. Do not insert between a source tag and its code. "
+                           "Use {\"annotations\":[]} when no legal annotation helps; never null. "
+                           "Return exactly one bare JSON object, no Markdown, preamble, postscript or "
+                           "reasoning outside JSON strings.",
             "source_context": context, "frozen_model_lines": [
                 f"{i}: {line}" for i, line in enumerate(frozen.splitlines(), 1)],
             "previous_plan": plan, "negative_check": diagnostics(result),

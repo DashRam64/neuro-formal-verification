@@ -13,7 +13,7 @@ checks and the [reviewer guide](README.md) for results and limitations.
 | Variable | Default / purpose |
 |---|---|
 | `NFV_RELEASE_SHA` | Full trusted 40-character NFV commit matching both installed package pins; unset until first-install post-merge activation |
-| `NFV_MODEL` | Approved Copilot model ID |
+| `NFV_MODEL` | Approved Copilot model ID; new-install default `claude-opus-5.5` |
 | `NFV_SYNTAX_ROUNDS` | 6 repairs, maximum 20 |
 | `NFV_PROOF_ROUNDS` | 10 repairs, maximum 30 |
 | `NFV_VERIFIER_TIMEOUT` | 60 seconds per Dafny call |

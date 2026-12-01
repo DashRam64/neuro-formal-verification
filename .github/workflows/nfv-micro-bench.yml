@@ -19,6 +19,10 @@ on:
         type: choice
         options: ["gpt-5.6-sol", "gpt-6.2-sol", "claude-opus-5.5"]
         default: "gpt-5.6-sol"
+      sample_seed:
+        description: Repeatable label-blind five-entry pilot sample (empty uses fresh randomness)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -99,12 +103,13 @@ jobs:
           NFV_VERIFIER_TIMEOUT: ${{ vars.NFV_VERIFIER_TIMEOUT }}
           NFV_PROPERTY_SECONDS: ${{ vars.NFV_PROPERTY_SECONDS }}
           NFV_BENCH_ENTRIES: ${{ github.event_name == 'workflow_dispatch' && inputs.entries || '206' }}
+          NFV_BENCH_SAMPLE_SEED: ${{ inputs.sample_seed }}
         run: |
           python -m nfv_workflow.benchmark prepare \
             --dataset nfv-plugin/paper/data/nl2post_safe.json --out prepared \
             --release-sha "$NFV_RELEASE_SHA" --model "$NFV_MODEL" \
             --repository "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
-            --entries "$NFV_BENCH_ENTRIES"
+            --entries "$NFV_BENCH_ENTRIES" --sample-seed "$NFV_BENCH_SAMPLE_SEED"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: nfv-bench-inputs-${{ steps.prepare.outputs.sweep_id }}

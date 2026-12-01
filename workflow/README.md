@@ -37,6 +37,11 @@ contracts, allowing bounded draft repairs before freezing. It then tries Dafny
 verification first, followed, if needed, by witnessed refutation on the same
 frozen model.
 
+Translation uses a bare-JSON stage protocol and canonical Dafny declaration
+layout. Input domains must be justified by captured source/specifications and
+disclosed, not inferred from desired proof outcomes. Frozen proof repairs return
+only annotation insertions; they cannot change computation or contracts.
+
 For refutations, it tries to **minimize the failure condition** by removing
 dispensable assumptions with rechecks and seeking a shorter, separately proved
 statement that still fails on the accepted counterexample. Independently, it
@@ -129,4 +134,5 @@ The independent [micro-benchmark](MAINTAINER.md#nightly-nfv-micro-bench) does no
 run in client repositories; its Discussion dashboard receives append-only
 snapshot comments. Its [leaderboard and README statistics card](MAINTAINER.md#leaderboard-and-readme-statistics-card-github-pages)
 refresh from persistent archives after each nightly Actions run, without per-run
-commits or additional inference. See [tool submission instructions](../paper/LEADERBOARD.md#submit-a-new-tool).
+commits or additional inference. New-tool submissions are not currently open;
+see [scoring and integration constraints](../paper/LEADERBOARD.md).

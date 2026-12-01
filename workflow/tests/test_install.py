@@ -309,8 +309,16 @@ class InstallerTests(unittest.TestCase):
         error, calls, _ = self.run_case(model=None)
         self.assertIsNone(error)
         self.assertIn(["gh", "variable", "set", "NFV_MODEL", "--repo", "owner/project",
-                       "--body", "gpt-5.6-sol"], calls)
+                       "--body", "claude-opus-5.5"], calls)
         self.assertIn(["gh", "variable", "get", "NFV_MODEL", "--repo", "owner/project"], calls)
+
+    def test_explicit_model_preserves_override(self):
+        error, calls, _ = self.run_case(model="gpt-5.6-sol")
+        self.assertIsNone(error)
+        self.assertIn(["gh", "variable", "set", "NFV_MODEL", "--repo", "owner/project",
+                       "--body", "gpt-5.6-sol"], calls)
+        self.assertNotIn(["gh", "variable", "set", "NFV_MODEL", "--repo", "owner/project",
+                          "--body", "claude-opus-5.5"], calls)
 
     def test_explicit_organization_billing_needs_no_copilot_pat(self):
         error, calls, output = self.run_case(
