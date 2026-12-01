@@ -37,8 +37,8 @@ def prepare(dataset: Path, out: Path, *, entries: int, phase: str,
             model: str, revision: str, profile: str = "standard",
             concurrency: int | None = None,
             llm_timeout: int | None = None) -> dict:
-    if entries not in (5, 10, 206) or phase not in ("unbounded", "refute"):
-        raise ValueError("choose 5, 10 or 206 entries and unbounded or refute")
+    if entries not in (5, 10, 206) or phase not in ("both", "unbounded", "refute"):
+        raise ValueError("choose 5, 10 or 206 entries and both, unbounded or refute")
     if not model.strip() or not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("a model and immutable 40-hex NFV revision are required")
     if profile not in PROFILES:
@@ -77,6 +77,9 @@ def prepare(dataset: Path, out: Path, *, entries: int, phase: str,
         "total": len(selected),
         "profile": profile, "budgets": dict(PROFILES[profile]),
     }
+    if phase == "both":
+        config["algorithm"] = "verify-then-refute"
+        config["verify_budget_scope"] = "per-stage"
     if concurrency is not None:
         config["budgets"]["concurrency"] = concurrency
     if llm_timeout is not None:
@@ -92,7 +95,10 @@ def evaluate(out: Path, *, resume: bool = False) -> int:
     inputs = out / "inputs.json"
     if hashlib.sha256(inputs.read_bytes()).hexdigest() != config["inputs_sha256"]:
         raise ValueError("prepared inputs changed before evaluation")
-    if config["backend"] != "lean" or config["phase"] not in ("unbounded", "refute"):
+    if (config["backend"] != "lean"
+            or config["phase"] not in ("both", "unbounded", "refute")
+            or (config["phase"] == "both"
+                and config.get("algorithm") != "verify-then-refute")):
         raise ValueError("invalid Lean benchmark configuration")
     command = [
         sys.executable, "-m", "nfv.run", "--backend", "lean",
@@ -114,7 +120,10 @@ def evaluate(out: Path, *, resume: bool = False) -> int:
 
 def summarize(out: Path, *, succeeded: bool) -> dict:
     config = json.loads((out / "config.json").read_text(encoding="utf-8"))
-    if config["backend"] != "lean" or config["phase"] not in ("unbounded", "refute"):
+    if (config["backend"] != "lean"
+            or config["phase"] not in ("both", "unbounded", "refute")
+            or (config["phase"] == "both"
+                and config.get("algorithm") != "verify-then-refute")):
         raise ValueError("invalid Lean benchmark configuration")
     inputs = (out / "inputs.json").read_bytes()
     if hashlib.sha256(inputs).hexdigest() != config["inputs_sha256"]:
@@ -140,8 +149,13 @@ def summarize(out: Path, *, succeeded: bool) -> dict:
                     or record.get("label") != labels[entry_id]):
                 raise ValueError(f"result configuration mismatch: {entry_id}")
             decisive = CORRECT if config["phase"] == "unbounded" else INCORRECT
-            if record.get("prediction") not in (ABSTAIN, decisive):
+            allowed = ((ABSTAIN, CORRECT, INCORRECT) if config["phase"] == "both"
+                       else (ABSTAIN, decisive))
+            if record.get("prediction") not in allowed:
                 raise ValueError(f"invalid prediction for {config['phase']}: {entry_id}")
+            if (config["phase"] == "both"
+                    and record.get("algorithm") != "verify-then-refute"):
+                raise ValueError(f"missing ordered-pipeline evidence: {entry_id}")
             records[entry_id] = record
     scored = [records.get(entry["entry_id"], {
         "entry_id": entry["entry_id"], "task_id": entry.get("task_id"),
@@ -166,11 +180,16 @@ def summarize(out: Path, *, succeeded: bool) -> dict:
     }
     _write_json(out / "summary.json", summary)
     state = "Complete" if completed else "PARTIAL"
+    protocol = (
+        "Verification runs first; only inconclusive properties proceed to "
+        "refutation using the same frozen model. "
+        if config["phase"] == "both" else
+        "These are separate core verification/refutation sweeps, not the nightly PR classifier. "
+    )
     report = (
         f"# Lean micro-benchmark: {config['phase']}\n\n"
         f"**{state}: {len(records)}/{len(expected)} entries evaluated.**\n\n"
-        "Scores include unevaluated entries as abstentions. These are separate "
-        "core verification/refutation sweeps, not the nightly PR classifier. "
+        "Scores include unevaluated entries as abstentions. " + protocol +
         "Results are model-conditional and dataset labels are not proved facts.\n\n"
         "```text\n" + render(metrics, title="Lean micro-benchmark",
                             phase=config["phase"]) + "\n```\n"
@@ -186,7 +205,7 @@ def main() -> int:
     prep.add_argument("--dataset", type=Path, required=True)
     prep.add_argument("--out", type=Path, required=True)
     prep.add_argument("--entries", type=int, choices=(5, 10, 206), required=True)
-    prep.add_argument("--phase", choices=("unbounded", "refute"), required=True)
+    prep.add_argument("--phase", choices=("both", "unbounded", "refute"), required=True)
     prep.add_argument("--model", required=True)
     prep.add_argument("--revision", required=True)
     prep.add_argument("--profile", choices=PROFILES, default="standard")

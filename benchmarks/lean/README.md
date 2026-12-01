@@ -14,6 +14,7 @@ scores and gzip-compressed JSONL evidence, including models and proof transcript
 | [46524198114](https://github.com/microsoft/neuro-formal-verification/actions/runs/46524198114) (continued sweep) | 206 | 77 | 87 | gpt-5.6-sol |
 
 Verification and refutation are independent sweeps, not a combined classifier.
+The historical runs in this table predate the ordered `phase=both` operation.
 Scores use the entire selected denominator, including abstentions. Results are
 conditional on the translated model; agreement with dataset labels is not proof
 of source correctness. Tuning on these cases is benchmark-specific, not a
@@ -75,6 +76,25 @@ scores. Of the 77 verification proofs, 16 use more than five proof rounds and
 uses at most five proof rounds and one attempt. These observations support the
 different per-phase budgets but are not a controlled attribution of each gain.
 
+## Verify-first scoring of the saved results
+
+[`verify-first-summary.json`](verify-first-summary.json) applies verification
+precedence without new inference: use a verification result if present,
+otherwise a refutation result, otherwise abstain. Its source hashes bind the
+unchanged raw evidence above; labels never select which prediction to use.
+
+| Entries | Label matches | Mismatches | Abstentions | Overall accuracy | Precision among decisive predictions | Coverage |
+|---:|---:|---:|---:|---:|---:|---:|
+| 206 | 153 | 10 | 43 | 74.27% | 93.87% | 79.13% |
+
+This selects 77 verification predictions and 86 refutation predictions.
+The one entry answered by both historical sweeps takes its verification result,
+not an abstention. These metrics supersede the earlier conflict-abstaining
+aggregate in the [discussion](https://github.com/microsoft/neuro-formal-verification/discussions/76#discussioncomment-20039628).
+They re-score saved results, not a newly executed single-model pipeline:
+the historical sweeps' frozen models are independent. The ordered operation
+verifies first and refutes only an inconclusive property in the same frozen model.
+
 ### Interpreting label disagreements
 
 The partial run's eight reference-labelled refutations use these frozen-model
@@ -102,8 +122,9 @@ documentation; the proofs therefore do **not** cover those source input domains.
 HumanEval/153 is decisive in both independent phases. Its verification model
 equates matching exceptional results, whereas its refutation model requires a
 successful return satisfying the assertion. This is a specification-translation
-limitation, not a Lean kernel inconsistency. Do not combine these separately
-translated sweeps into one classifier. Kernel acceptance checks the translated
+limitation, not a Lean kernel inconsistency. The saved-result decision rule
+does not make these separately translated sweeps a measured single-model run.
+Kernel acceptance checks the translated
 proposition, not the faithfulness of its representation or assertion semantics.
 All results, including these limitations, remain in the published scores.
 

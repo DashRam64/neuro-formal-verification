@@ -131,7 +131,8 @@ snapshot comments. Its [README statistics card](MAINTAINER.md#readme-statistics-
 refreshes from persistent archives through GitHub Pages without per-run commits.
 
 The separate [manual Lean micro-benchmark](../README.md#manual-github-actions-benchmark)
-evaluates the core Lean backend in independent verification/refutation sweeps.
+evaluates the core Lean backend with verification first, then refutation using
+the same frozen model. Isolated verification/refutation stages remain available.
 Its standard and extended search profiles record their exact budgets in each
 run's configuration; pilots use the same cases across profiles, with a ten-entry
 paired option for balanced reference/mutant comparisons.

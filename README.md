@@ -64,6 +64,7 @@ These commands make billable model calls; use an approved model and fresh
 output files:
 
 ```text
+python -m nfv.run --backend lean --phase both --model MODEL --limit 1 --out paper/new-results/lean-review.jsonl --no-log
 python -m nfv.run --backend lean --phase unbounded --model MODEL --limit 1 --out paper/new-results/lean-verify.jsonl --no-log
 python -m nfv.run --backend lean --phase refute --model MODEL --limit 1 --out paper/new-results/lean-refute.jsonl --no-log
 ```
@@ -77,6 +78,12 @@ extra axioms, unsafe/partial definitions and `native_decide` are rejected.
 Only bundled `Std` imports and its standard logical axioms are supported, not
 Mathlib or custom elaborators. Models that cannot faithfully express source
 semantics or termination remain unresolved; failed proofs abstain.
+
+`--phase both` (the default) verifies the complete property first and refutes it
+only if verification is inconclusive, using the same frozen model. Once a model
+is validated, neither proof failure nor refutation failure redraws it. Each
+stage receives the configured proof rounds and verifier budget; both transcripts
+are retained. `unbounded` and `refute` run isolated diagnostic stages.
 
 Lean has no bounded mode, precondition rescue, abduction or oracle-witness
 ablation. `--attempts`, syntax/proof rounds and verifier budgets bound search.
@@ -99,12 +106,13 @@ gh workflow run nfv-lean-bench.yml --repo microsoft/neuro-formal-verification --
 
 Choose `entries=5` for a deterministic random pilot, `entries=10` for five
 deterministically selected reference/mutant pairs, or `phase=unbounded` /
-`phase=refute` for one phase. `both` runs **two independent sweeps** with separate
-translations, proofs and scores; it is not the nightly verification-first PR
-classifier. The default `profile=standard` uses one translation attempt, three
+`phase=refute` for an isolated diagnostic stage. `both` runs the ordered
+**verify-first, then refute** pipeline against one frozen model per entry.
+The default `profile=standard` uses one translation attempt, three
 syntax rounds, five proof rounds and a 60-second cumulative verifier budget.
 `profile=extended` uses two attempts, six syntax rounds, twelve proof rounds and
-a 300-second verifier budget per attempt. Both default to concurrency four
+a 300-second verifier budget. In ordered mode, rounds/budgets apply per stage,
+and translation attempts stop after the first validated model. Both profiles default to concurrency four
 (dispatch input `concurrency=1` through `24`) and a 120-second per-check timeout.
 All budgets are frozen in the run configuration.
 `llm_timeout` bounds each model response (600 seconds by default, up to 3600);

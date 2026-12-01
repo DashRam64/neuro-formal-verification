@@ -815,8 +815,8 @@ async def run_entry_lean(
 ) -> dict:
     from nfv.agent import lean_proof
 
-    if args.phase not in ("unbounded", "refute"):
-        raise ValueError("Lean supports --phase unbounded or --phase refute only")
+    if args.phase not in ("both", "unbounded", "refute"):
+        raise ValueError("Lean supports --phase both, unbounded or refute only")
     if (args.attempts <= 0 or args.max_syntax_rounds <= 0
             or args.max_proof_rounds < 0):
         raise ValueError("Lean attempts/syntax rounds must be positive and proof rounds nonnegative")
@@ -831,6 +831,8 @@ async def run_entry_lean(
     }
     if args.phase == "refute":
         rec["mode"] = "refute"
+    elif args.phase == "both":
+        rec["algorithm"] = "verify-then-refute"
 
     def finish() -> dict:
         rec.update(
@@ -873,25 +875,32 @@ async def run_entry_lean(
             attempt_record["outcome"] = translated.reason
             attempts.append(attempt_record)
             continue
-        refutation = args.phase == "refute"
-        rec["phase_reached"] = "refuting" if refutation else "unbounded"
-        proof = await lean_proof.prove(
-            chat, translated.model, entry["entry_point"],
-            refutation=refutation, max_rounds=args.max_proof_rounds,
-            timeout=args.llm_timeout, verify_budget_s=args.verify_budget,
-            verify_timeout=args.verify_timeout)
-        rec.update(
-            final_lean=proof.model, proof_rounds=proof.rounds,
-            proof_transcript=proof.transcript,
-            proof_rejected_rounds=proof.rejected_rounds,
-            verify_seconds=proof.verify_seconds, reason=proof.reason)
-        attempt_record.update(outcome=proof.reason, proof=asdict(proof))
+        stages = (False, True) if args.phase == "both" else (args.phase == "refute",)
+        spent = 0.0
+        for refutation in stages:
+            rec["phase_reached"] = "refuting" if refutation else "unbounded"
+            proof = await lean_proof.prove(
+                chat, translated.model, entry["entry_point"],
+                refutation=refutation, max_rounds=args.max_proof_rounds,
+                timeout=args.llm_timeout, verify_budget_s=args.verify_budget,
+                verify_timeout=args.verify_timeout)
+            spent += proof.verify_seconds
+            rec.update(
+                final_lean=proof.model, proof_rounds=proof.rounds,
+                proof_transcript=proof.transcript,
+                proof_rejected_rounds=proof.rejected_rounds,
+                verify_seconds=spent, reason=proof.reason)
+            attempt_record.update(outcome=proof.reason, proof=asdict(proof))
+            if args.phase == "both":
+                attempt_record["refutation" if refutation else "verification"] = asdict(proof)
+            if proof.proved:
+                rec["prediction"] = INCORRECT if refutation else CORRECT
+                if refutation:
+                    rec["refutation_clean"] = True
+                    rec["refutation_kind"] = "kernel-checked negation of the whole property"
+                break
         attempts.append(attempt_record)
-        if proof.proved:
-            rec["prediction"] = INCORRECT if refutation else CORRECT
-            if refutation:
-                rec["refutation_clean"] = True
-                rec["refutation_kind"] = "kernel-checked negation of the whole property"
+        if args.phase == "both" or proof.proved:
             break
     rec["attempt_log"] = attempts
     return finish()
@@ -1080,7 +1089,8 @@ async def main_async(args: argparse.Namespace) -> int:
     if bk.deprecated:
         print(f"warning: backend `{bk.name}` is DEPRECATED -- {bk.deprecated}.\n"
               f"         it still runs unchanged so published results stay reproducible.")
-    if args.phase in ("bounded", "both") and not bk.supports_bounded:
+    if (args.phase in ("bounded", "both") and not bk.supports_bounded
+            and not (bk.lang == "lean" and args.phase == "both")):
         # Silently degrading to unbounded would mislabel the run in EXPERIMENTS.md
         # and invite a comparison against bounded arms that never happened.
         print(f"backend `{bk.name}` has no bounded mode (there is no program to "
@@ -1241,7 +1251,10 @@ def main() -> int:
     ap.add_argument("--phase",
                     choices=["bounded", "unbounded", "both", "refute"],
                     default="both",
-                    help="`refute` runs the formal-refutation pipeline instead: "
+                    help="For Lean, `both` verifies first, then refutes an "
+                         "inconclusive goal using the same frozen model. "
+                         "Other backends use `both` for bounded then unbounded checking. "
+                         "`refute` runs the formal-refutation pipeline instead: "
                          "translate as usual, mechanically negate the entry's "
                          "postcondition, have an agent propose a violating input "
                          "as a precondition, and try to PROVE the negated goal. "

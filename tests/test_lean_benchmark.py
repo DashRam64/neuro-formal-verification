@@ -134,7 +134,7 @@ class LeanBenchmarkTests(unittest.TestCase):
     def test_invalid_dataset_size_and_configuration_fail_before_preparation(self):
         for entries, phase, model, revision in (
             (12, "unbounded", "test-model", "a" * 40),
-            (5, "both", "test-model", "a" * 40),
+            (5, "unknown", "test-model", "a" * 40),
             (5, "unbounded", "", "a" * 40),
             (5, "unbounded", "test-model", "dev"),
         ):
@@ -154,6 +154,23 @@ class LeanBenchmarkTests(unittest.TestCase):
         (self.out / "config.json").write_text(json.dumps(config), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "invalid Lean benchmark configuration"):
             lean_benchmark.summarize(self.out, succeeded=True)
+
+    def test_ordered_pipeline_scores_both_outcomes_but_rejects_isolated_sweeps(self):
+        config = self.prepare(phase="both")
+        self.assertEqual(config["algorithm"], "verify-then-refute")
+        self.assertEqual(config["verify_budget_scope"], "per-stage")
+        records = [
+            {**self.record(entry, entry["label"]), "algorithm": "verify-then-refute"}
+            for entry in self.selected()
+        ]
+        self.write_records(records)
+        summary = lean_benchmark.summarize(self.out, succeeded=True)
+        self.assertTrue(summary["completed"])
+        self.assertEqual(summary["accuracy"], 1.0)
+        records[0].pop("algorithm")
+        self.write_records(records)
+        with self.assertRaisesRegex(ValueError, "missing ordered-pipeline evidence"):
+            lean_benchmark.evaluate(self.out, resume=True)
 
     def test_evaluation_uses_frozen_budgets_and_propagates_runner_failure(self):
         config = lean_benchmark.prepare(

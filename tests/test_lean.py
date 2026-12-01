@@ -268,7 +268,7 @@ class LeanAgentTests(unittest.IsolatedAsyncioTestCase):
         from contextlib import redirect_stdout
         import io
         from nfv import run
-        for phase, option in (("both", ""), ("bounded", ""), ("unbounded", "abduce"),
+        for phase, option in (("bounded", ""), ("unbounded", "abduce"),
                               ("refute", "oracle_witness")):
             args = SimpleNamespace(
                 backend="lean", phase=phase, abduce=option == "abduce",
@@ -276,6 +276,46 @@ class LeanAgentTests(unittest.IsolatedAsyncioTestCase):
                 no_phase0b=False)
             with self.subTest(phase=phase, option=option), redirect_stdout(io.StringIO()):
                 self.assertEqual(await run.main_async(args), 2)
+
+    async def test_ordered_pipeline_verifies_then_refutes_the_same_frozen_model(self):
+        from nfv import run
+        from nfv.agent.invariant_agent import ProofResult
+
+        args = SimpleNamespace(
+            backend="lean", model="test-model", phase="both",
+            attempts=2, max_syntax_rounds=3, llm_timeout=30,
+            max_proof_rounds=1, verify_budget=10, verify_timeout=10,
+            abduce=False, no_phase0b=False)
+        for verified, refuted, prediction in (
+            (True, False, "correct"), (False, True, "incorrect"),
+            (False, False, "abstain"),
+        ):
+            with self.subTest(verified=verified, refuted=refuted):
+                verification = ProofResult(
+                    verified, MODEL + "\n-- verification candidate", 1,
+                    "verification result", verify_seconds=2)
+                refutation = ProofResult(
+                    refuted, MODEL + "\n-- refutation candidate", 1,
+                    "refutation result", verify_seconds=3)
+                translator = AsyncMock(return_value=translate.TranslationResult(True, MODEL, 1))
+                prover = AsyncMock(side_effect=[verification, refutation])
+                with patch.object(Path, "exists", return_value=True):
+                    with patch.object(translate, "translate", translator):
+                        with patch.object(lean_proof, "prove", prover):
+                            result = await run.run_entry_lean(SimpleNamespace(), {
+                                "entry_id": "sample", "entry_point": "f", "label": "correct",
+                            }, args)
+                self.assertEqual(result["prediction"], prediction)
+                self.assertEqual(result["algorithm"], "verify-then-refute")
+                translator.assert_awaited_once()
+                calls = prover.await_args_list
+                self.assertEqual([c.kwargs["refutation"] for c in calls],
+                                 [False] if verified else [False, True])
+                self.assertTrue(all(c.args[1] == MODEL for c in calls))
+                self.assertEqual(result["verify_seconds"], 2 if verified else 5)
+                attempt = result["attempt_log"][0]
+                self.assertEqual(attempt["verification"]["reason"], "verification result")
+                self.assertEqual("refutation" in attempt, not verified)
 
     async def test_multiple_attempts_keep_evidence_without_stale_final_proof(self):
         from nfv import run
@@ -386,6 +426,33 @@ class RealLeanTests(unittest.TestCase):
             verify_budget_s=30, verify_timeout=15))
         self.assertTrue(proof.proved, proof)
         self.assertTrue(proof.model.startswith(BAD.rstrip() + "\n\n"))
+
+    def test_ordered_runner_kernel_checks_refutation_without_inference(self):
+        from nfv import run
+        args = SimpleNamespace(
+            backend="lean", model="test-model", phase="both",
+            attempts=2, max_syntax_rounds=1, llm_timeout=30,
+            max_proof_rounds=1, verify_budget=30, verify_timeout=15,
+            abduce=False, no_phase0b=False)
+        chat = SimpleNamespace(ask=AsyncMock(return_value=LLMResponse(
+            "```lean\nintro h\nhave bad := h 0\nsimp [f] at bad\n```", "test-model", 0)))
+        translator = AsyncMock(return_value=translate.TranslationResult(True, BAD, 1))
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
+            folder = Path(tmp) / "sample"
+            folder.mkdir()
+            (folder / "source.py").write_text(SOURCE, encoding="utf-8")
+            with patch.object(run, "WORK", Path(tmp)):
+                with patch.object(translate, "translate", translator):
+                    result = asyncio.run(run.run_entry_lean(chat, {
+                        "entry_id": "sample", "entry_point": "f", "label": "incorrect",
+                    }, args))
+        self.assertEqual(result["prediction"], "incorrect", result)
+        translator.assert_awaited_once()
+        attempt = result["attempt_log"][0]
+        self.assertFalse(attempt["verification"]["proved"])
+        self.assertTrue(attempt["refutation"]["proved"])
+        self.assertEqual(result["model_lean"], BAD)
+        self.assertTrue(result["final_lean"].startswith(BAD.rstrip() + "\n\n"))
 
     def test_translation_and_runner_round_trip_without_inference(self):
         from nfv import run
