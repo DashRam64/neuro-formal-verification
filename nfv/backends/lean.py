@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import textwrap
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -82,6 +83,21 @@ def check_model(source: str, entry: str) -> IntegrityReport:
     if re.fullmatch(r"\s*(?:True|False)\s*", goal):
         issues.append("constant goal")
     return IntegrityReport(ok=not issues, violations=issues)
+
+
+def install_proof(model: str, tactics: str, *, refutation: bool = False) -> str:
+    """Append only a tactic body; no inference client is needed to replay it."""
+    tactics = textwrap.dedent(tactics).strip()
+    if not _code(tactics).strip():
+        raise ValueError("empty Lean proof")
+    if re.search(r"\b(?:def|theorem|lemma|example|import)\b", _code(tactics)):
+        raise ValueError("proof response must contain tactics only")
+    issues = source_issues(tactics)
+    if issues:
+        raise ValueError("; ".join(issues))
+    goal = f"Not {GOAL}" if refutation else GOAL
+    body = textwrap.indent(tactics, "  ")
+    return model.rstrip() + f"\n\ntheorem {PROOF} : {goal} := by\n{body}\n"
 
 
 @dataclass

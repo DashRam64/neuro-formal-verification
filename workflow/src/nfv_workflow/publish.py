@@ -26,10 +26,10 @@ def text(value):
     return re.sub(r"([\\`*_{}\[\]()#!|])", r"\\\1", value)
 
 
-def dafny_block(source, language="dafny"):
+def dafny_block(source):
     longest = max((len(x) for x in re.findall(r"`+", source)), default=0)
     fence = "`" * max(3, longest + 1)
-    return fence + language + "\n" + source.rstrip() + "\n" + fence
+    return fence + "dafny\n" + source.rstrip() + "\n" + fence
 
 
 def model_evidence(evidence):
@@ -96,6 +96,10 @@ def fenced(language, body):
     longest = max((len(x) for x in re.findall(r"`+", body)), default=0)
     fence = "`" * max(3, longest + 1)
     return f"{fence}{language}\n{body.rstrip()}\n{fence}"
+
+
+def formal_block(language, body):
+    return dafny_block(body) if language == "dafny" else fenced(language, body)
 
 
 def source_link(path, low, high, repo, commit, linked=True):
@@ -311,7 +315,7 @@ def general_section(index, finding, bundle, repo, commit, presentation=None, com
         f"Repairs: {finding['counters']['syntax_repairs']} syntax, "
         f"{finding['counters']['proof_repairs']} {'tactic' if model_language == 'lean' else 'annotation'}. "
         f"{code_span(finding['evidence'])}, SHA-256 {code_span(model_hash)}.",
-        dafny_block(model, model_language),
+        formal_block(model_language, model),
         "</details>",
         "</details>",
     ])
@@ -334,11 +338,14 @@ def checked_findings(report, bundle, evidence_url):
         raise Abstain("Synthetic or non-PR source identities cannot be published")
     if ident.get("merged") and not ident.get("merge_sha"):
         raise Abstain("Merged pull request identity lacks its merge commit")
-    from .lean_review import accepted as lean_accepted
-    if len(findings) > 10 or any(
-            not (lean_accepted(x["result"]) if x.get("backend") == "lean" else accepted(x["result"]))
-            for x in findings):
+    if len(findings) > 10:
         raise Abstain("Unaccepted or excessive findings")
+    for finding in findings:
+        checker = accepted
+        if finding.get("backend") == "lean":
+            from .lean_review import accepted as checker
+        if not checker(finding["result"]):
+            raise Abstain("Unaccepted or excessive findings")
     return findings
 
 
@@ -592,9 +599,9 @@ def analysis_comment(report, bundle, evidence_url, presentation=None, followups=
                     f"{parameter['name']}: {parameter['type']}" for parameter in translation["parameters"])
                     or "No parameters."))
             details.extend([
-                "**Checked property:**\n\n" + dafny_block(
+                "**Checked property:**\n\n" + formal_block(model_language,
                     "\n".join(("" if model_language == "lean" else "ensures ") + clause
-                              for clause in translation["original_ensures"]), model_language),
+                              for clause in translation["original_ensures"])),
                 evidence_line,
                 f"The full verified {backend_name} is retained in the linked run artifact.",
                 "</details>",

@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from types import SimpleNamespace
 import unittest
 import uuid
@@ -143,10 +144,27 @@ class LeanReviewTests(unittest.TestCase):
                 patch("nfv_workflow.check.subprocess.run", side_effect=invoke):
             self.assertEqual(lean_review.Lean(30).resolve("", self.directory)["outcome"], "tool_error")
 
+    def test_static_lean_evidence_helpers_do_not_import_inference_sdk(self):
+        script = """
+import sys
+class NoInferenceSDK:
+    def find_spec(self, name, *args):
+        if name.startswith("copilot") or name == "nfv.shared.copilot_client":
+            raise ImportError("Inference is forbidden in static evidence handling")
+sys.meta_path.insert(0, NoInferenceSDK())
+from nfv_workflow.lean_review import proof_source
+from nfv_workflow.publish import formal_block
+assert "theorem nfv_proof" in proof_source("def entry : Int := 0", "trivial", "True")
+assert formal_block("lean", "proof").startswith("```lean")
+"""
+        checked = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+
     def test_verify_first_and_checks_nonempty_domain_without_asking_for_a_witness(self):
         verifier = FakeLean(positive=True)
         report = self.execute([self.draft], verifier)
         self.assertTrue(report["completed"])
+        self.assertFalse(report["limits"]["minimize_assumptions"])
         self.assertEqual(report["properties"][0]["status"], VERIFIED)
         self.assertEqual([op[0] for op in verifier.operations], ["typecheck", "nfv_goal", "∃ (x : Int), nfv_domain x"])
         evidence = report["verified"][0]
@@ -213,6 +231,15 @@ class LeanReviewTests(unittest.TestCase):
         report = self.execute([self.draft], FakeLean(tool_error=True))
         self.assertFalse(report["completed"])
         self.assertTrue(report["errors"])
+
+    def test_input_domain_timeout_remains_resources_exhausted(self):
+        class Timeout(FakeLean):
+            def prove(self, source, directory, proposition):
+                return result("timeout") if proposition.startswith("∃") else super().prove(
+                    source, directory, proposition)
+        report = self.execute([self.draft], Timeout(positive=True))
+        self.assertEqual(report["properties"][0]["status"], EXHAUSTED)
+        self.assertFalse(report["verified"])
 
     def test_wrong_witness_keys_types_and_expressions_are_model_validation_failures(self):
         for witness in ({}, {"x": True}, {"x": []}, {"x": "by decide"}, {"x": 2**129}, {"x": 0, "y": 1}):

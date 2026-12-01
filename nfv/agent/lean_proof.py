@@ -5,8 +5,6 @@
 from __future__ import annotations
 
 import asyncio
-import re
-import textwrap
 
 from nfv.agent.invariant_agent import ProofResult
 from nfv.agent.translate import extract_code
@@ -37,19 +35,7 @@ its documented input-domain conditions.
 """
 
 
-def install_proof(model: str, tactics: str, *, refutation: bool = False) -> str:
-    """Only the tactic body is agent-authored; the model and goal are trusted."""
-    tactics = textwrap.dedent(tactics).strip()
-    if not lean._code(tactics).strip():
-        raise ValueError("empty Lean proof")
-    if re.search(r"\b(?:def|theorem|lemma|example|import)\b", lean._code(tactics)):
-        raise ValueError("proof response must contain tactics only")
-    issues = lean.source_issues(tactics)
-    if issues:
-        raise ValueError("; ".join(issues))
-    goal = f"Not {lean.GOAL}" if refutation else lean.GOAL
-    body = textwrap.indent(tactics, "  ")
-    return model.rstrip() + f"\n\ntheorem {lean.PROOF} : {goal} := by\n{body}\n"
+install_proof = lean.install_proof
 
 
 async def prove(

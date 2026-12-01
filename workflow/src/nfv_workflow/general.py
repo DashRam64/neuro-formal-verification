@@ -9,7 +9,7 @@ import hashlib
 import json
 import re
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from . import read_prompt
@@ -465,6 +465,7 @@ async def run(bundle, properties, output, chat, limits=None, verifier=None, *, b
         raise Abstain("Review backend must be dafny or lean")
     limits = limits or Limits()
     if backend == "lean":
+        limits = replace(limits, minimize_assumptions=False)
         from .lean_review import run_property as analyze
     else:
         analyze = run_property

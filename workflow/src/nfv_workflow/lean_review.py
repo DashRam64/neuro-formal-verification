@@ -13,7 +13,6 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from nfv.agent.lean_proof import install_proof
 from nfv.backends import lean
 
 from . import read_prompt
@@ -141,7 +140,7 @@ def witness_goal(translation):
 
 
 def proof_source(model, tactics, proposition):
-    source = install_proof(model, tactics)
+    source = lean.install_proof(model, tactics)
     return source.replace("\ntheorem nfv_proof : nfv_goal := by\n",
                           f"\ntheorem nfv_proof : {proposition} := by\n", 1)
 
