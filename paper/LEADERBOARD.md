@@ -11,10 +11,12 @@ failed runs with archived partial statistics. Publication does not run inference
 
 ## Results and ranking
 
-The current prototype implementation lists the **native Dafny/Lean PR-review,
-model-conditional track**. `verified` means an accepted NFV proof of the complete
-supplied property, `refuted` an accepted witnessed NFV refutation, and `abstain`
-neither. Internal `correct`/`incorrect` prediction identifiers are preserved.
+The current prototype implementation lists **model-conditional** results from
+the native Dafny/Lean PR reviewer (`NFV`) and retained ordered Lean core runs
+(`NFV-CORE`). Backend filters preserve global ranks; expandable evidence details
+disclose the pipeline, commit, date and budgets. `verified` means an NFV proof of
+the complete supplied model property, `refuted` an NFV refutation of that property,
+and `abstain` neither. Internal `correct`/`incorrect` prediction identifiers are preserved.
 Results concern translated models under stated assumptions, not confirmed source
 bugs or proofs of source correctness. Source mappings are provenance, not proof
 of semantic equivalence.
@@ -61,9 +63,18 @@ than one; see [maintainer operations](../workflow/MAINTAINER.md#nightly-nfv-micr
 
 **New-tool submissions are not currently open.** There is no tool-proposal issue
 form or public submission entry point. External-tool ingestion is not implemented.
-Current rankings accept only NFV's native Dafny/Lean PR-review evidence pipeline.
-Lean proofs use kernel/axiom checks and separate input-domain or concrete-witness
-evidence; core-runner experiments do not use this protocol and are not imported.
+Native reviewer rankings accept only NFV's Dafny/Lean PR-review evidence pipeline.
+Native Lean proofs use kernel/axiom checks and separate input-domain or
+concrete-witness evidence. Retained core Lean runs use a different protocol and
+are explicitly labeled `NFV-CORE`, never relabeled as native reviewer results.
+Only complete ordered verification-then-refutation runs on the same frozen model
+are eligible, not combinations of independent verification/refutation sweeps.
+Their extended budgets differ from the nightly reviewer budgets.
+The importer checks pinned manifests, file hashes, full dataset membership,
+frozen-model/proof bindings, saved kernel acceptance/axiom logs and recomputed
+metrics and usage. It does **not** freshly replay Lean proofs or provide the
+reviewer's separate input-domain/witness checks. These are historical
+recorded-evidence results, not a budget-matched backend comparison.
 Other backends need explicit admission/checker support; a new
 backend string alone cannot enter the ranking. The site rejects unsupported
 tool/backend records.
@@ -138,7 +149,10 @@ explicit authorization.
 
 Archived aggregate statistics persist in Discussions and are revalidated before
 site generation. Native Actions evidence currently expires after seven days;
-statistics artifacts expire after 30 days. Links to expired artifacts are not
+statistics artifacts expire after 30 days. Retained core Lean evidence is
+versioned under `benchmarks/lean/runs/`, indexed by
+`benchmarks/lean/leaderboard.json`, with immutable repository links.
+Links to expired artifacts are not
 claims of fresh proof replay. Download artifacts before expiry. Future external
 integrations require durable evidence hosting; aggregate historical statistics alone
 do not establish compliance with a new checker or stricter track.

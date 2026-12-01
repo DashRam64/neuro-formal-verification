@@ -14,6 +14,10 @@ on:
       - .github/workflows/nfv-benchmark-pages.yml
       - workflow/src/nfv_workflow/benchmark.py
       - workflow/src/nfv_workflow/leaderboard.py
+      - workflow/src/nfv_workflow/retained_lean.py
+      - nfv/backends/lean.py
+      - benchmarks/lean/leaderboard.json
+      - benchmarks/lean/runs/**
       - paper/LEADERBOARD.md
 
 permissions:
