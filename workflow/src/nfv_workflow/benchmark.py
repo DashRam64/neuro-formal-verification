@@ -183,6 +183,10 @@ def prediction(report, case):
     """Revalidate native acceptance; a failed verifier is never an incorrect label."""
     if report.get("completed") is not True or report["errors"]:
         raise Abstain("Benchmark audit did not complete")
+    if report.get("backend", "dafny") != "dafny" or any(
+            evidence.get("backend", "dafny") != "dafny"
+            for evidence in [*report["findings"], *report["verified"]]):
+        raise Abstain("This benchmark requires native Dafny evidence")
     bundle = case["bundle"]
     claims = select_properties(case["properties"], bundle)
     if (len(claims) != 1 or report["identity"] != bundle["identity"]
@@ -241,7 +245,8 @@ def worker(payload_path, output):
         env.update(NFV_BUNDLE=str(directory / "bundle.json"), NFV_MODEL=run["model"], NFV_OUT=str(directory))
         started = time.monotonic()
         try:
-            audit(directory / "proposals.json", limits, Options(False, False), render_report=False)
+            audit(directory / "proposals.json", limits, Options(False, False),
+                  render_report=False, backend="dafny")
             report = load(directory / "report.json")
             if report["limits"] != run["limits"]:
                 raise Abstain("Benchmark audit did not use the frozen PR-review budgets")

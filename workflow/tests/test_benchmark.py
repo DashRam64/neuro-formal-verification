@@ -236,7 +236,8 @@ class BenchmarkTests(unittest.TestCase):
         payload = self.prepared / "shards/0.json"
         output = self.evidence / "shard-0"
 
-        def fake_audit(path, limits, options, *, render_report):
+        def fake_audit(path, limits, options, *, render_report, backend):
+            self.assertEqual(backend, "dafny")
             case = cli.load(Path(path).parent / "input.json")
             cli.save(Path(path).parent / "report.json", self.abstention_report(case))
 
@@ -387,6 +388,8 @@ class BenchmarkTests(unittest.TestCase):
                 lambda report: report["verified"][0]["result"].update(exit_code=4),
                 lambda report: report["verified"][0]["input_domain_result"].update(outcome="verified"),
                 lambda report: report["verified"][0]["candidate"].update(property="assert True"),
+                lambda report: report.update(backend="lean"),
+                lambda report: report["verified"][0].update(backend="lean"),
                 lambda report: report.update(completed=False)):
             report = copy.deepcopy(original)
             mutate(report)
@@ -410,7 +413,8 @@ class BenchmarkTests(unittest.TestCase):
         self.assertFalse((directory / "comment.md").exists())
 
     def test_worker_checkpoints_each_case_and_uses_shared_audit_with_disabled_followups(self):
-        def fake_audit(path, limits, options, *, render_report):
+        def fake_audit(path, limits, options, *, render_report, backend):
+            self.assertEqual(backend, "dafny")
             self.assertFalse(limits.minimize_assumptions)
             self.assertFalse(options.simplify)
             self.assertFalse(options.fixes)
@@ -419,7 +423,7 @@ class BenchmarkTests(unittest.TestCase):
             case = cli.load(directory / "input.json")
             cli.save(directory / "report.json", self.abstention_report(case))
         output = self.directory / "worker"
-        with patch.dict(os.environ, self.environment, clear=True), \
+        with patch.dict(os.environ, {**self.environment, "NFV_BACKEND": "lean"}, clear=True), \
                 patch.object(benchmark, "audit", side_effect=fake_audit) as audit, \
                 patch.object(sandbox, "submit") as submit, redirect_stdout(io.StringIO()):
             result = benchmark.worker(self.payload, output)
