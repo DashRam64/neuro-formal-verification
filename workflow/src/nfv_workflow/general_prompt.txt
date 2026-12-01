@@ -213,9 +213,13 @@ consistent, and carry their bounds and processed-prefix facts through loops.
 Do not add assumptions that restrict real inputs just to hide a proof failure.
 Every draft and its diagnostics are retained. Once fully audited and
 type-correct the complete model is frozen. Proof repair will use a separate
-annotation-only JSON protocol: computation, original/negated goal, witness, and
-input/environment contracts are immutable. Budget defaults: six syntax repairs,
-ten proof repairs. The only final outcomes are refuted, verified, resources
+annotation-only JSON protocol: computation, original/negated goal, and
+input/environment contracts are immutable. Each refutation attempt also fixes
+its witness; only a separate witness request may propose a different input.
+Budget defaults: six draft repairs, five positive-proof repairs, and up to five
+witness candidates sharing ten refutation-proof repairs evenly (remainder rounds
+go to earlier candidates). Each candidate has an initial check before repairs.
+The only final outcomes are refuted, verified, resources
 exhausted, type-check/audit failure; you do not decide them.
 Use ordinary developer language in explanations and source_notes. Never call a
 result a source-confirmed bug, and never describe the original source as executed.

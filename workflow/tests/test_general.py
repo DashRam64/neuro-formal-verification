@@ -12,7 +12,7 @@ import uuid
 from unittest.mock import patch
 
 from nfv_workflow.general import (LANGUAGE_GUIDES, Limits, json_answer, reachable, run,
-                                  select_properties, validate_finding)
+                                  select_properties, validate_finding, validate_verification)
 from nfv_workflow.general_gates import annotate, validate_translation
 from nfv_workflow.github import Abstain
 from nfv_workflow.publish import dafny_block, relevant_code, render, source_block, source_calls
@@ -84,6 +84,10 @@ def fixture(language="c", invariant=True):
     return bundle, claim, translation
 
 
+def refutation_limits(**overrides):
+    return Limits(proof_rounds_verif=0, num_refut=1, **overrides)
+
+
 class Chat:
     def __init__(self, responses):
         self.responses = list(responses)
@@ -141,13 +145,118 @@ class GeneralTests(unittest.TestCase):
             pass
 
     def execute(self, bundle, claim, chat, **kwargs):
+        kwargs.setdefault("limits", refutation_limits())
         return asyncio.run(run(bundle, [claim], self.directory, chat, **kwargs))
 
     def execute_many(self, bundle, claims, chat, **kwargs):
+        kwargs.setdefault("limits", refutation_limits())
         return asyncio.run(run(bundle, claims, self.directory, chat, **kwargs))
 
     def test_default_repair_budgets(self):
-        self.assertEqual((Limits().syntax_rounds, Limits().proof_rounds), (6, 10))
+        limits = Limits()
+        self.assertEqual((limits.syntax_rounds, limits.proof_rounds, limits.proof_rounds_verif,
+                          limits.num_refut), (6, 10, 5, 5))
+
+    def test_positive_proof_repair_preserves_frozen_model_and_replays_evidence(self):
+        bundle, claim, translation = fixture(invariant=False)
+        translation["model"] = translation["model"].replace("ensures r == n", "ensures r == n + 1")
+        translation.pop("witness")
+        after = translation["model"].splitlines().index("  while i < n") + 1
+        plan = [{"after": after, "text": "invariant r == i"}]
+        class PositiveRepair(FailingVerifier):
+            def __call__(self, source, directory):
+                result = super().__call__(source, directory)
+                if "invariant r == i" in source:
+                    return {"outcome": "verified", "exit_code": 0, "mode": "unbounded",
+                            "stdout": "2 verified, 0 errors"}
+                return result
+            def run(self, source, directory, **kwargs):
+                return {"outcome": "failed", "exit_code": 4, "mode": "unbounded"}
+        chat = Chat([translation, {"annotations": plan}])
+        report = self.execute(bundle, claim, chat, limits=Limits(), verifier=PositiveRepair())
+        self.assertFalse(report["failures"], report)
+        proof = report["verified"][0]
+        self.assertEqual(proof["translation"]["model"], translation["model"])
+        self.assertEqual(proof["annotation_plan"], plan)
+        self.assertEqual(proof["counters"]["verification_repairs"], 1)
+        self.assertEqual(proof["counters"]["witness_attempts"], 0)
+        validate_verification(proof, bundle)
+        altered = copy.deepcopy(proof)
+        altered["annotation_plan"] = []
+        with self.assertRaises(Abstain):
+            validate_verification(altered, bundle)
+        self.assertIn('"verification":', chat.prompts[-1])
+
+    def test_verification_repairs_cannot_replace_frozen_computation_or_contracts(self):
+        bundle, claim, translation = fixture()
+        for repair in ({"model": translation["model"]},
+                       {"annotations": [{"after": 8, "text": "requires false"}]},
+                       {"annotations": [{"after": 8, "text": "assume false;"}]}):
+            with self.subTest(repair=repair):
+                verifier = FailingVerifier()
+                report = self.execute(bundle, claim, Chat([translation, repair]),
+                                      limits=Limits(), verifier=verifier)
+                self.assertFalse(report["verified"])
+                self.assertFalse(report["findings"])
+                self.assertTrue(report["failures"])
+                self.assertEqual([op for op, _ in verifier.operations], ["resolve", "verify"])
+
+    def test_repairs_are_split_across_fresh_witnesses_with_remainder_first(self):
+        bundle, claim, translation = fixture()
+        responses = [translation] + [{"annotations": []}] * 8
+        for n, repairs in ((3, 2), (4, 2), (5, 2), (6, 2)):
+            responses.append({"witness": {"n": n}, "explanation": f"Candidate {n}"})
+            responses.extend([{"annotations": []}] * repairs)
+        chat, verifier = Chat(responses), FailingVerifier()
+        report = self.execute(bundle, claim, chat, limits=Limits(proof_rounds=11), verifier=verifier)
+        self.assertEqual(report["properties"][0]["status"], "resources exhausted")
+        records = json.loads(next(self.directory.glob("*/refutation-search.json")).read_text())
+        self.assertEqual([r["repair_budget"] for r in records], [3, 2, 2, 2, 2])
+        self.assertEqual([len(r["checks"]) for r in records], [4, 3, 3, 3, 3])
+        self.assertTrue(all(r["checks"][0]["annotations"] == [] for r in records))
+        transcript = json.loads(next(self.directory.glob("*/model-transcript.json")).read_text())
+        self.assertEqual(sum(r["stage"] == "verification-repair" for r in transcript), 5)
+        self.assertEqual(sum(r["stage"] == "proof-repair" for r in transcript), 11)
+        self.assertEqual(sum(r["stage"] == "witness" for r in transcript), 4)
+        request = next(json.loads(p) for p in chat.prompts if '"previous_attempts":' in p)
+        self.assertEqual(request["previous_attempts"][0]["witness"], {"n": 2})
+        self.assertIn("last_check", request["previous_attempts"][0])
+
+    def test_later_witness_can_refute_without_carrying_prior_annotations(self):
+        bundle, claim, translation = fixture()
+        after = translation["model"].splitlines().index("  while i < n") + 1
+        class LaterWitness(FailingVerifier):
+            def __call__(self, source, directory):
+                result = super().__call__(source, directory)
+                if "requires n == 3" in source:
+                    return {"outcome": "verified", "exit_code": 0, "mode": "unbounded",
+                            "stdout": "2 verified, 0 errors"}
+                return result
+            def run(self, source, directory, **kwargs):
+                return {"outcome": "failed", "exit_code": 4, "mode": "unbounded"}
+        chat = Chat([translation, {"annotations": [{"after": after, "text": "invariant i <= 2"}]},
+                     {"witness": {"n": 3}, "explanation": "A different input."}])
+        report = self.execute(bundle, claim, chat, verifier=LaterWitness(),
+                              limits=Limits(proof_rounds_verif=0, proof_rounds=1, num_refut=2))
+        self.assertFalse(report["failures"], report)
+        finding = report["findings"][0]
+        self.assertEqual(finding["translation"]["witness"], {"n": 3})
+        self.assertEqual(finding["annotation_plan"], [])
+        self.assertEqual(finding["counters"]["witness_attempts"], 2)
+        self.assertEqual(finding["counters"]["proof_repairs"], 1)
+        validate_finding(finding, bundle)
+
+    def test_duplicate_witness_consumes_slot_without_repeating_proof_checks(self):
+        bundle, claim, translation = fixture()
+        chat = Chat([translation, {"witness": {"n": 2}, "explanation": "Repeated."},
+                     {"witness": {"n": 3}, "explanation": "Different."}])
+        verifier = FailingVerifier()
+        report = self.execute(bundle, claim, chat, verifier=verifier,
+                              limits=Limits(proof_rounds_verif=0, proof_rounds=0, num_refut=3))
+        self.assertEqual(report["properties"][0]["status"], "resources exhausted")
+        self.assertEqual(sum(op == "verify" for op, _ in verifier.operations), 3)
+        records = json.loads(next(self.directory.glob("*/refutation-search.json")).read_text())
+        self.assertIn("Repeated witness", records[1]["diagnostic"])
 
     def test_stage_objects_parse_without_accepting_surrounding_commentary(self):
         _, _, translation = fixture()
@@ -430,11 +539,32 @@ class GeneralTests(unittest.TestCase):
         submitted.write_text(json.dumps({"items": [{"type": "nfv_submit", "proposals": json.dumps([claim])}]}))
         async def fake_run(bundle, properties, output, model, limits):
             self.assertEqual((limits.syntax_rounds, limits.proof_rounds), (6, 10))
+            self.assertEqual((limits.proof_rounds_verif, limits.num_refut), (5, 5))
             self.assertEqual(model, "fake-model")
             return {"findings": [], "errors": []}
         with patch.object(cli, "collect", return_value=bundle), patch.object(cli, "run_general", side_effect=fake_run):
             self.assertEqual(cli.main(["evaluate", "--event", str(event), "--submission", str(submitted),
                                        "--out", str(self.directory / "out"), "--model", "fake-model"]), 0)
+
+    def test_cli_proof_search_overrides_reach_run_and_evaluate(self):
+        from nfv_workflow import cli
+        bundle, claim, _ = fixture()
+        event, submitted = self.directory / "event.json", self.directory / "submitted.json"
+        bundle_path, properties = self.directory / "bundle.json", self.directory / "properties.json"
+        event.write_text("{}")
+        submitted.write_text(json.dumps({"items": [{"type": "nfv_submit", "proposals": json.dumps([claim])}]}))
+        bundle_path.write_text(json.dumps(bundle))
+        properties.write_text(json.dumps([claim]))
+        async def fake_run(bundle, properties, output, model, limits):
+            self.assertEqual((limits.proof_rounds_verif, limits.num_refut, limits.proof_rounds), (2, 4, 9))
+            return {"findings": [], "errors": []}
+        for args in (["run", "--bundle", str(bundle_path), "--properties", str(properties)],
+                     ["evaluate", "--event", str(event), "--submission", str(submitted)]):
+            with self.subTest(command=args[0]), patch.object(cli, "collect", return_value=bundle), \
+                    patch.object(cli, "run_general", side_effect=fake_run):
+                self.assertEqual(cli.main(args + ["--out", str(self.directory / "out"),
+                                                 "--model", "fake-model", "--proof-rounds-verif", "2",
+                                                 "--num-refut", "4", "--proof-rounds", "9"]), 0)
 
     def test_report_shows_input_and_code_with_natural_language_specs(self):
         bundle, claim, translation = fixture("cpp")
@@ -576,7 +706,7 @@ class GeneralTests(unittest.TestCase):
         for language in SOURCES:
             with self.subTest(language=language):
                 bundle, claim, translation = fixture(language)
-                report = self.execute(bundle, claim, Chat([translation]), limits=Limits(proof_rounds=0))
+                report = self.execute(bundle, claim, Chat([translation]), limits=refutation_limits(proof_rounds=0))
                 self.assertEqual(len(report["findings"]), 1, report)
                 finding = report["findings"][0]
                 self.assertEqual(finding["gates"]["source_correspondence"], "not established")
@@ -633,7 +763,7 @@ class GeneralTests(unittest.TestCase):
             "correspondence": "Source correspondence is not established; a fresh Dafny object models the Java cell, excluding overflow.",
             "explanation": "The modeled fresh cell stores the input, increments it, and returns the updated value.",
             "source_notes": [{"path": claim["path"], "line": 6, "note": "The modeled object field is incremented."}]}
-        report = self.execute(bundle, claim, Chat([translation]), limits=Limits(proof_rounds=0))
+        report = self.execute(bundle, claim, Chat([translation]), limits=refutation_limits(proof_rounds=0))
         self.assertEqual(len(report["findings"]), 1, report)
 
     @unittest.skipUnless(shutil.which("dafny"), "Requires real Dafny")
@@ -656,7 +786,7 @@ class GeneralTests(unittest.TestCase):
         translation["environment"] = [{
             "name": "Bump", "kind": "source-derived", "description": "Captured increment helper.",
             "source": {"path": path, "lines": [6, 7]}}]
-        report = self.execute(bundle, claim, Chat([translation]), limits=Limits(proof_rounds=0))
+        report = self.execute(bundle, claim, Chat([translation]), limits=refutation_limits(proof_rounds=0))
         self.assertEqual(len(report["findings"]), 1, report)
         finding = report["findings"][0]
         self.assertTrue(any(row["path"] == path and row["line"] == 7 for row in finding["source_map"]))
@@ -686,7 +816,7 @@ class GeneralTests(unittest.TestCase):
         translation["environment"] = [{
             "name": "Bump", "kind": "inferred", "description": "External contract: returns x + 1.",
             "source": {"path": "src/helper.c", "lines": [1, 2]}}]
-        report = self.execute(bundle, claim, Chat([translation]), limits=Limits(proof_rounds=0))
+        report = self.execute(bundle, claim, Chat([translation]), limits=refutation_limits(proof_rounds=0))
         self.assertEqual(len(report["findings"]), 1, report)
         self.assertTrue(any(x["path"] == "src/helper.c" for x in report["findings"][0]["source_map"]))
 
@@ -696,7 +826,7 @@ class GeneralTests(unittest.TestCase):
         initial = copy.deepcopy(correct)
         initial["model"] = initial["model"].replace("r := 0;", "r := false;")
         report = self.execute(bundle, claim, Chat([initial, {"model": correct["model"]}]),
-                              limits=Limits(proof_rounds=0))
+                              limits=refutation_limits(proof_rounds=0))
         self.assertEqual(len(report["findings"]), 1, report)
         self.assertEqual(report["findings"][0]["counters"]["syntax_repairs"], 1)
 
@@ -707,7 +837,7 @@ class GeneralTests(unittest.TestCase):
         initial["model"] = initial["model"].replace("ensures r == n", "ensures r == [n][..2][0]")
         initial["original_ensures"] = ["r == [n][..2][0]"]
         report = self.execute(bundle, claim, Chat([initial, {"model": correct["model"]}]),
-                              limits=Limits(proof_rounds=0))
+                              limits=refutation_limits(proof_rounds=0))
         self.assertFalse(report["failures"], report)
         self.assertEqual(len(report["findings"]), 1, report)
         finding = report["findings"][0]
@@ -725,7 +855,7 @@ class GeneralTests(unittest.TestCase):
         initial["model"] = initial["model"].replace(
             f"// src: {claim['path']}:2 | int r = 0;\n  r := 0;\n", "", 1)
         report = self.execute(bundle, claim, Chat([initial, {"model": correct["model"]}]),
-                              limits=Limits(proof_rounds=0))
+                              limits=refutation_limits(proof_rounds=0))
         self.assertFalse(report["failures"], report)
         self.assertEqual(len(report["findings"]), 1, report)
         finding = report["findings"][0]
@@ -760,11 +890,48 @@ class GeneralTests(unittest.TestCase):
         conditions = [{"clause": "|values| > 0", "description": "The input array is nonempty.",
                        "origin": "inferred", "optional": False}]
         report = self.execute(bundle, claim, Chat([translation, {"model": repaired,
-                              "assumptions": conditions}]), limits=Limits(proof_rounds=0))
+                              "assumptions": conditions}]), limits=refutation_limits(proof_rounds=0))
         self.assertFalse(report["failures"], report)
         self.assertEqual(len(report["verified"]), 1, report)
         self.assertEqual(report["verified"][0]["translation"]["original_ensures"], ["r == values[0]"])
         self.assertEqual(report["verified"][0]["counters"]["syntax_repairs"], 1)
+
+    @unittest.skipUnless(shutil.which("dafny"), "Requires real Dafny")
+    def test_actual_annotation_only_positive_proof_repair(self):
+        bundle, claim, translation = fixture(invariant=False)
+        claim["quote"] = claim["property"] = bundle["signals"][0]["text"] = "The result equals n plus one."
+        translation["model"] = translation["model"].replace("ensures r == n", "ensures r == n + 1")
+        translation.pop("witness")
+        def repair(prompt):
+            request = json.loads(prompt)
+            after = next(int(line.split(":")[0]) for line in request["frozen_model_lines"] if "while i < n" in line)
+            return {"annotations": [{"after": after, "text": "invariant r == i"}]}
+        chat = Chat([translation, repair])
+        report = self.execute(bundle, claim, chat, limits=Limits(proof_rounds_verif=1))
+        self.assertFalse(report["failures"], report)
+        proof = report["verified"][0]
+        self.assertEqual(proof["counters"]["verification_repairs"], 1)
+        self.assertEqual(proof["counters"]["proof_repairs"], 0)
+        validate_verification(proof, bundle)
+
+    @unittest.skipUnless(shutil.which("dafny"), "Requires real Dafny")
+    def test_actual_later_witness_after_non_refuting_input(self):
+        bundle, claim, translation = fixture()
+        old, new = "return r + 1;", "return n == 0 ? r : r + 1;"
+        bundle["sources"][claim["path"]]["text"] = bundle["sources"][claim["path"]]["text"].replace(old, new)
+        model = translation["model"].replace("| " + old, "| " + new)
+        position = model.rfind("r := r + 1;")
+        translation["model"] = model[:position] + "r := if n == 0 then r else r + 1;" + model[position + len("r := r + 1;"):]
+        translation["witness"] = {"n": 0}
+        chat = Chat([translation, {"witness": {"n": 2}, "explanation": "Positive input gets one extra increment."}])
+        report = self.execute(bundle, claim, chat,
+                              limits=Limits(proof_rounds_verif=0, proof_rounds=0, num_refut=2))
+        self.assertFalse(report["failures"], report)
+        finding = report["findings"][0]
+        self.assertEqual(finding["translation"]["witness"], {"n": 2})
+        self.assertEqual(finding["counters"]["witness_attempts"], 2)
+        self.assertEqual(finding["counters"]["proof_repairs"], 0)
+        validate_finding(finding, bundle)
 
     @unittest.skipUnless(shutil.which("dafny"), "Requires real Dafny")
     def test_actual_annotation_only_proof_repair(self):
@@ -773,7 +940,7 @@ class GeneralTests(unittest.TestCase):
             request = json.loads(prompt)
             after = next(int(line.split(":")[0]) for line in request["frozen_model_lines"] if "while i < n" in line)
             return {"annotations": [{"after": after, "text": "invariant r == i"}]}
-        report = self.execute(bundle, claim, Chat([translation, repair]), limits=Limits(proof_rounds=1))
+        report = self.execute(bundle, claim, Chat([translation, repair]), limits=refutation_limits(proof_rounds=1))
         self.assertEqual(len(report["findings"]), 1, report)
         self.assertEqual(report["findings"][0]["counters"]["proof_repairs"], 1)
 
@@ -789,7 +956,7 @@ class GeneralTests(unittest.TestCase):
             return response
         chat = Chat([translation, annotation("invariant i == 0 ? r == 0 : r == i"),
                      annotation("invariant r == i")])
-        report = self.execute(bundle, claim, chat, limits=Limits(proof_rounds=2))
+        report = self.execute(bundle, claim, chat, limits=refutation_limits(proof_rounds=2))
         self.assertTrue(report["completed"], report)
         self.assertFalse(report["errors"], report)
         self.assertEqual(len(report["findings"]), 1, report)
@@ -809,7 +976,7 @@ class GeneralTests(unittest.TestCase):
             return {"annotations": [{"after": after, "text": "invariant i == 0 ? r == 0 : r == i"}]}
         next_claim = {**claim, "property": "The result is the iteration count."}
         chat = Chat([translation, malformed, {"abstain": "next property reached translation"}])
-        report = self.execute_many(bundle, [claim, next_claim], chat, limits=Limits(proof_rounds=1))
+        report = self.execute_many(bundle, [claim, next_claim], chat, limits=refutation_limits(proof_rounds=1))
         self.assertTrue(report["completed"], report)
         self.assertFalse(report["errors"], report)
         self.assertFalse(report["findings"], report)
@@ -823,7 +990,7 @@ class GeneralTests(unittest.TestCase):
         initial = copy.deepcopy(correct)
         initial["model"] = initial["model"].replace("r := 0;", "r := false;")
         wrong = correct["model"].replace("ensures r == n", "ensures r != n")
-        report = self.execute(bundle, claim, Chat([initial, {"model": wrong}]), limits=Limits(proof_rounds=0))
+        report = self.execute(bundle, claim, Chat([initial, {"model": wrong}]), limits=refutation_limits(proof_rounds=0))
         self.assertEqual(len(report["findings"]), 1, report)
         self.assertEqual(report["findings"][0]["translation"]["original_ensures"], ["r == n"])
         self.assertNotIn("ensures r != n", report["findings"][0]["translation"]["model"])
@@ -836,7 +1003,7 @@ class GeneralTests(unittest.TestCase):
         missing = correct["model"].replace(
             "// synth: modeled contract or structural syntax\n  ensures r == n\n", "")
         report = self.execute(bundle, claim, Chat([initial, {"model": missing}]),
-                              limits=Limits(proof_rounds=0))
+                              limits=refutation_limits(proof_rounds=0))
         self.assertEqual(len(report["findings"]), 1, report)
         self.assertEqual(report["findings"][0]["translation"]["original_ensures"], ["r == n"])
         self.assertEqual(report["findings"][0]["counters"]["syntax_repairs"], 1)
@@ -851,7 +1018,7 @@ class GeneralTests(unittest.TestCase):
         position = model.rfind("r := r + 1;")
         translation["model"] = model[:position] + "r := r;" + model[position + len("r := r + 1;"):]
         del translation["witness"]
-        report = self.execute(bundle, claim, Chat([translation]), limits=Limits(proof_rounds=0))
+        report = self.execute(bundle, claim, Chat([translation]), limits=refutation_limits(proof_rounds=0))
         self.assertFalse(report["findings"])
         self.assertFalse(report["failures"], report)
         self.assertEqual(len(report["verified"]), 1, report)
@@ -864,7 +1031,7 @@ class GeneralTests(unittest.TestCase):
     def test_inconsistent_witness_does_not_refute_vacuously(self):
         bundle, claim, translation = fixture()
         translation["witness"] = {"n": -1}
-        report = self.execute(bundle, claim, Chat([translation]), limits=Limits(proof_rounds=0))
+        report = self.execute(bundle, claim, Chat([translation]), limits=refutation_limits(proof_rounds=0))
         self.assertFalse(report["findings"])
 
     @unittest.skipUnless(shutil.which("dafny"), "Requires real Dafny")
@@ -876,7 +1043,7 @@ class GeneralTests(unittest.TestCase):
             "// synth: modeled contract or structural syntax\n  ensures r == n")
         translation["assumptions"].append({"clause": "n <= 100", "description": "Small input",
                                            "origin": "inferred", "optional": True})
-        report = self.execute(bundle, claim, Chat([translation]), limits=Limits(proof_rounds=0))
+        report = self.execute(bundle, claim, Chat([translation]), limits=refutation_limits(proof_rounds=0))
         self.assertEqual(len(report["findings"]), 1, report)
         self.assertEqual(report["findings"][0]["retained_assumptions"], [0])
         validate_finding(report["findings"][0], bundle)

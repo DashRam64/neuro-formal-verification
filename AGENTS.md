@@ -128,8 +128,11 @@ under `workflow/tests/.general-scratch/`; never commit them.
   generated NFV reports or claim historical backlinks have been erased.
 - Only the workflow analysis entrypoint and `nfv-workflow evaluate` decide acceptance; agents never edit,
   summarize or add to generated report text.
-- Limits: at most 10 intended properties per PR, 6 syntax repairs and 10
-  annotation-only proof repairs per property.
+- Default limits: at most 10 intended properties per PR, 6 draft repairs,
+  5 annotation-only positive-proof repairs and 5 witness slots sharing 10
+  annotation-only refutation repairs per property. Split refutation rounds
+  evenly, assigning remainders to earlier slots; keep each witness fixed within
+  its proof repairs and restart annotations for the next witness.
 - Do not modify the dataset or retained results in `paper/data` and
   `paper/results`; they are checksum-pinned and marked `-text` in
   `.gitattributes`. Public docs must not reveal private provenance; keep model

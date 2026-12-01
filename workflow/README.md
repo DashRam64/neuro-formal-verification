@@ -37,6 +37,14 @@ contracts, allowing bounded draft repairs before freezing. It then tries Dafny
 verification first, followed, if needed, by witnessed refutation on the same
 frozen model.
 
+By default, verification gets up to five annotation-only proof repairs before
+refutation tries up to five distinct witnesses. Ten refutation repair rounds are
+split evenly across those witness slots, with remainder rounds assigned to
+earlier slots; each witness also gets an initial check. Proof repairs cannot
+change the frozen model's computation, complete property or contracts, and each
+new witness is checked independently. The PR reviewer and nightly runner share
+these [configurable budgets](REFERENCE.md#repository-variables).
+
 Translation uses a bare-JSON stage protocol and canonical Dafny declaration
 layout. Input domains must be justified by captured source/specifications and
 disclosed, not inferred from desired proof outcomes. Frozen proof repairs return

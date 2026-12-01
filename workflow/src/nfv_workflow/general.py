@@ -86,12 +86,17 @@ class Limits:
     model_timeout: int = 240
     entry_seconds: int = 1800
     minimize_assumptions: bool = True
+    proof_rounds_verif: int = 5
+    num_refut: int = 5
 
     def __post_init__(self):
         if type(self.minimize_assumptions) is not bool:
             raise ValueError("Assumption minimization must be a boolean")
-        if not 0 <= self.syntax_rounds <= 20 or not 0 <= self.proof_rounds <= 30:
-            raise ValueError("Repair limits must be syntax 0..20 and proof 0..30")
+        for field, low, high in (("syntax_rounds", 0, 20), ("proof_rounds", 0, 30),
+                                 ("proof_rounds_verif", 0, 30), ("num_refut", 1, 30)):
+            value = getattr(self, field)
+            if type(value) is not int or not low <= value <= high:
+                raise ValueError(f"{field} must be an integer in {low}..{high}")
         if min(self.verifier_timeout, self.model_timeout, self.entry_seconds) <= 0:
             raise ValueError("Timeouts must be positive")
 
@@ -189,7 +194,8 @@ async def run_property(claim, bundle, chat, directory, limits, verifier):
     directory.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     transcript = []
-    counters = {"translation_calls": 0, "syntax_repairs": 0, "proof_repairs": 0}
+    counters = {"translation_calls": 0, "syntax_repairs": 0, "proof_repairs": 0,
+                "verification_repairs": 0, "witness_attempts": 0}
     system = read_prompt("general_prompt.txt")
 
     def budget():
@@ -204,7 +210,7 @@ async def run_property(claim, bundle, chat, directory, limits, verifier):
         try:
             check_request(system, prompt, stage)
         except ResourcesExhausted:
-            if stage not in ("syntax-repair", "proof-repair", "witness"):
+            if stage not in ("syntax-repair", "verification-repair", "proof-repair", "witness"):
                 raise
             request = json.loads(prompt)
             model = request.get("current_model") or request.get("translation", {}).get("model")
@@ -227,6 +233,34 @@ async def run_property(claim, bundle, chat, directory, limits, verifier):
         transcript.append(record)
         save(directory / "model-transcript.json", transcript)
         return json_answer(response.text)
+
+    async def repair_annotations(frozen, plan, result, *, verification=False):
+        stage = "verification-repair" if verification else "proof-repair"
+        counters["verification_repairs" if verification else "proof_repairs"] += 1
+        repair = await ask(stage, json.dumps({
+            "instruction": "Repair the original property's proof." if verification else
+                           "Repair the refutation proof for this fixed witness.",
+            "response_protocol": "Return ONLY {\"annotations\":[{\"after\":FROZEN_LINE_NUMBER,\"text\":\"invariant ...\"}]}. "
+                           "The list REPLACES the previous annotation plan. Only single-line assert (ending ;), "
+                           "invariant, and decreases annotations are permitted. No computation, contracts, "
+                           "goal, witness, declarations, or original source changes. No full-model response. "
+                           "Use line numbers from frozen_model_lines, never diagnostic or previously "
+                           "annotated model line numbers. 'after' must name a non-comment code line: "
+                           "put invariants/decreases after a while header or its existing loop annotations, "
+                           "before the loop's opening brace; put asserts inside a body before the use "
+                           "that needs the fact. Include every still-needed prior annotation in the "
+                           "replacement list. Do not insert between a source tag and its code. "
+                           "Use {\"annotations\":[]} when no legal annotation helps; never null. "
+                           "Return exactly one bare JSON object, no Markdown, preamble, postscript or "
+                           "reasoning outside JSON strings.",
+            "source_context": context, "frozen_model_lines": [
+                f"{i}: {line}" for i, line in enumerate(frozen.splitlines(), 1)],
+            "previous_plan": plan,
+            "verification" if verification else "negative_check": diagnostics(result),
+        }, ensure_ascii=False))
+        if not isinstance(repair, dict) or set(repair) != {"annotations"}:
+            raise Abstain("Proof repair attempted to replace frozen computation or metadata")
+        return repair["annotations"]
 
     context = {
         "identity": bundle["identity"], "claim": claim,
@@ -352,8 +386,21 @@ async def run_property(claim, bundle, chat, directory, limits, verifier):
     budget()
     if positive is None:
         raise Abstain("Original property lacks its recorded verification attempt")
+    positive_plan, verification_log = [], []
+    positive_source, positive_path = original, "verification"
+    for attempt in range(limits.proof_rounds_verif + 1):
+        verification_log.append({"annotations": positive_plan, "result": positive})
+        save(directory / "verification-search.json", verification_log)
+        if accepted(positive) or attempt == limits.proof_rounds_verif:
+            break
+        positive_plan = await repair_annotations(original, positive_plan, positive, verification=True)
+        positive_source = annotate(original, positive_plan) if positive_plan else original
+        budget()
+        positive_path = f"verification-{attempt + 1}"
+        positive = verifier(positive_source, directory / positive_path)
+        require_tool(positive)
     if accepted(positive):
-        feasible, domain = reachable(verifier, original, translation["entry_point"], directory / "input-domain")
+        feasible, domain = reachable(verifier, positive_source, translation["entry_point"], directory / "input-domain")
         if not feasible:
             if domain.get("outcome") == "timeout":
                 raise ResourcesExhausted("Input-domain check exceeded its time budget")
@@ -361,83 +408,108 @@ async def run_property(claim, bundle, chat, directory, limits, verifier):
         verified = {
             "kind": "conditional-model-verification", "candidate": claim,
             "translation": translation, "source_map": mapped, "result": positive,
-            "input_domain_result": domain, "dafny": original,
-            "dafny_sha256": hashlib.sha256(original.encode()).hexdigest(),
-            "evidence": f"{claim['id']}/verification/model.dfy", "counters": counters,
+            "input_domain_result": domain, "dafny": positive_source,
+            "annotation_plan": positive_plan, "verification_log": verification_log,
+            "dafny_sha256": hashlib.sha256(positive_source.encode()).hexdigest(),
+            "evidence": f"{claim['id']}/{positive_path}/model.dfy", "counters": counters,
             "limits": asdict(limits),
         }
         save(directory / "verified.json", verified)
         return verified
-    if "witness" not in translation:
-        witness = await ask("witness", json.dumps({
-            "instruction": "Verification did not succeed. Propose a concrete counterexample for "
-                           "the frozen model. Return witness, explanation, and optional presentation. "
-                           "Never change the model, property, assumptions or environment contracts. "
-                           "The witness is an object containing EVERY entry input name with a concrete "
-                           "JSON integer, boolean, or list matching its exact Dafny type. No nulls, "
-                           "symbolic expressions, output parameters or extra keys. Choose inputs that "
-                           "satisfy all frozen requires and falsify the complete original postcondition. "
-                           "If you cannot supply a counterexample, return "
-                           "{\"failure\":\"resources exhausted\",\"diagnostic\":\"specific reason\"}; "
-                           "do not return a null witness or invent inputs. Omit unused presentation. "
-                           "Return exactly one bare JSON object, no Markdown, preamble, postscript or "
-                           "reasoning outside JSON strings.",
-            "source_context": context, "translation": translation,
-            "verification": diagnostics(positive),
-        }, ensure_ascii=False))
-        if (not isinstance(witness, dict) or not {"witness", "explanation"} <= set(witness)
-                or set(witness) - {"witness", "explanation", "presentation"}):
-            raise Abstain("Counterexample response attempted to replace frozen translation metadata")
-        translation = {**translation, **witness}
-        save(directory / "translation.json", translation)
     inverse = refute.invert_entry_spec(original, translation["entry_point"], BACKEND)
     if not inverse.ok:
         raise Abstain("Cannot mechanically negate original property: " + inverse.reason)
-    pins, driver = witness_bridge(original, translation["entry_point"], translation["witness"])
-    frozen = refute.install_precondition(inverse.model, translation["entry_point"], pins, BACKEND)
     retained = list(range(len(translation["assumptions"])))
-    plan, proof_log = [], []
-    for attempt in range(limits.proof_rounds + 1):
+    proof_log, refutation_log, seen_witnesses = [], [], set()
+    rounds, remainder = divmod(limits.proof_rounds, limits.num_refut)
+    for candidate in range(limits.num_refut):
         budget()
-        current = annotate(frozen, plan)
-        gates = final_gate(original, current, translation, retained, pins)
-        result = verifier(current + "\n" + driver, directory / f"proof-{attempt}")
-        require_tool(result)
-        proof_log.append(result)
-        if accepted(result):
-            break
-        if attempt == limits.proof_rounds:
-            if result.get("outcome") == "type_error":
-                raise Abstain("Refutation model did not type-check within its repair budget")
-            raise ResourcesExhausted(f"Neither verification nor refutation succeeded after {limits.proof_rounds} proof repairs")
-        counters["proof_repairs"] += 1
-        repair = await ask("proof-repair", json.dumps({
-            "instruction": "Return ONLY {\"annotations\":[{\"after\":FROZEN_LINE_NUMBER,\"text\":\"invariant ...\"}]}. "
-                           "The list REPLACES the previous annotation plan. Only single-line assert (ending ;), "
-                           "invariant, and decreases annotations are permitted. No computation, contracts, "
-                           "goal, witness, declarations, or original source changes. No full-model response. "
-                           "Use line numbers from frozen_model_lines, never diagnostic or previously "
-                           "annotated model line numbers. 'after' must name a non-comment code line: "
-                           "put invariants/decreases after a while header or its existing loop annotations, "
-                           "before the loop's opening brace; put asserts inside a body before the use "
-                           "that needs the fact. Include every still-needed prior annotation in the "
-                           "replacement list. Do not insert between a source tag and its code. "
-                           "Use {\"annotations\":[]} when no legal annotation helps; never null. "
-                           "Return exactly one bare JSON object, no Markdown, preamble, postscript or "
-                           "reasoning outside JSON strings.",
-            "source_context": context, "frozen_model_lines": [
-                f"{i}: {line}" for i, line in enumerate(frozen.splitlines(), 1)],
-            "previous_plan": plan, "negative_check": diagnostics(result),
-        }, ensure_ascii=False))
-        if not isinstance(repair, dict) or set(repair) != {"annotations"}:
-            raise Abstain("Proof repair attempted to replace frozen computation or metadata")
-        plan = repair["annotations"]
-    budget()
-    reach_ok, reach_result = reachable(verifier, current, translation["entry_point"], directory / "reach-initial")
-    if not reach_ok:
-        if reach_result.get("outcome") == "timeout":
-            raise ResourcesExhausted("Counterexample input-domain check exceeded its time budget")
-        raise Abstain("No feasible returning input was established for the counterexample")
+        if candidate == 0 and "witness" in translation:
+            witness = {key: translation[key] for key in ("witness", "explanation", "presentation")
+                       if key in translation}
+        else:
+            witness = await ask("witness", json.dumps({
+                "instruction": "Verification did not succeed. Propose a concrete counterexample for "
+                               "the frozen model, different from every previous_attempts witness. "
+                               "Return witness, explanation, and optional presentation. "
+                               "Never change the model, property, assumptions or environment contracts. "
+                               "The witness is an object containing EVERY entry input name with a concrete "
+                               "JSON integer, boolean, or list matching its exact Dafny type. No nulls, "
+                               "symbolic expressions, output parameters or extra keys. Choose inputs that "
+                               "satisfy all frozen requires and falsify the complete original postcondition. "
+                               "If you cannot supply a counterexample, return "
+                               "{\"failure\":\"resources exhausted\",\"diagnostic\":\"specific reason\"}; "
+                               "do not return a null witness or invent inputs. Omit unused presentation. "
+                               "Return exactly one bare JSON object, no Markdown, preamble, postscript or "
+                               "reasoning outside JSON strings.",
+                "source_context": context,
+                "translation": {k: v for k, v in translation.items() if k != "witness"},
+                "verification": diagnostics(positive),
+                "previous_attempts": [
+                    {k: v for k, v in item.items() if k in ("witness", "diagnostic", "last_check")}
+                    for item in refutation_log],
+            }, ensure_ascii=False))
+            if (not isinstance(witness, dict) or not {"witness", "explanation"} <= set(witness)
+                    or set(witness) - {"witness", "explanation", "presentation"}):
+                raise Abstain("Counterexample response attempted to replace frozen translation metadata")
+        counters["witness_attempts"] += 1
+        candidate_translation = {k: v for k, v in translation.items() if k != "presentation"}
+        candidate_translation.update(witness)
+        repair_budget = rounds + (candidate < remainder)
+        record = {"witness": witness["witness"], "repair_budget": repair_budget, "checks": []}
+        refutation_log.append(record)
+        save(directory / "refutation-search.json", refutation_log)
+        key = json.dumps(witness["witness"], sort_keys=True)
+        if key in seen_witnesses:
+            record["diagnostic"] = "Repeated witness; no duplicate proof checks performed"
+            save(directory / "refutation-search.json", refutation_log)
+            continue
+        seen_witnesses.add(key)
+        try:
+            pins, driver = witness_bridge(original, translation["entry_point"], witness["witness"])
+        except (Abstain, TypeError) as exc:
+            record["diagnostic"] = str(exc)
+            save(directory / "refutation-search.json", refutation_log)
+            continue
+        frozen = refute.install_precondition(inverse.model, translation["entry_point"], pins, BACKEND)
+        plan = []
+        candidate_directory = directory / f"refutation-{candidate}"
+        for attempt in range(repair_budget + 1):
+            budget()
+            current = annotate(frozen, plan)
+            gates = final_gate(original, current, candidate_translation, retained, pins)
+            result = verifier(current + "\n" + driver, candidate_directory / f"proof-{attempt}")
+            require_tool(result)
+            proof_log.append(result)
+            record["checks"].append({"annotations": plan, "result": result})
+            record["last_check"] = diagnostics(result)
+            save(directory / "refutation-search.json", refutation_log)
+            if accepted(result) or attempt == repair_budget:
+                break
+            plan = await repair_annotations(frozen, plan, result)
+        if not accepted(result):
+            continue
+        budget()
+        reach_ok, reach_result = reachable(verifier, current, translation["entry_point"],
+                                            candidate_directory / "reach-initial")
+        record["input_domain_result"] = reach_result
+        save(directory / "refutation-search.json", refutation_log)
+        if not reach_ok:
+            if reach_result.get("outcome") == "timeout":
+                raise ResourcesExhausted("Counterexample input-domain check exceeded its time budget")
+            record["diagnostic"] = "No feasible returning input was established for the counterexample"
+            save(directory / "refutation-search.json", refutation_log)
+            continue
+        translation = candidate_translation
+        save(directory / "translation.json", translation)
+        break
+    else:
+        if proof_log and proof_log[-1].get("outcome") == "type_error":
+            raise Abstain("Refutation model did not type-check within its repair budget")
+        raise ResourcesExhausted(
+            f"Neither verification nor refutation succeeded after {counters['verification_repairs']} "
+            f"verification repairs, {limits.proof_rounds} proof repairs allocated across "
+            f"{limits.num_refut} witness attempts")
     minimization = []
     for index, condition in enumerate(translation["assumptions"]):
         if not limits.minimize_assumptions or not condition["optional"]:
@@ -481,6 +553,7 @@ async def run_property(claim, bundle, chat, directory, limits, verifier):
         "reachability_result": reach_result, "gates": gates, "source_map": mapped,
         "counters": counters, "limits": asdict(limits),
         "typecheck_log": type_log, "proof_log": proof_log,
+        "verification_log": verification_log, "refutation_log": refutation_log,
     }
     save(directory / "finding.json", finding)
     return finding
@@ -555,7 +628,9 @@ def validate_verification(evidence, bundle):
     if select_properties([claim], bundle)[0]["id"] != claim["id"]:
         raise Abstain("Verified property identity changed")
     translation = evidence["translation"]
-    source = translation["model"]
+    original = translation["model"]
+    plan = evidence.get("annotation_plan", [])
+    source = annotate(original, plan) if plan else original
     mapped = validate_translation(translation, claim, bundle)
     if (source != evidence["dafny"] or mapped != evidence["source_map"]
             or hashlib.sha256(source.encode()).hexdigest() != evidence["dafny_sha256"]

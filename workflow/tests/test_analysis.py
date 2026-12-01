@@ -23,7 +23,7 @@ from nfv_workflow.publish import dafny_block, render, text
 from nfv_workflow.repository_context import context_input, enrich, sanitize_manifest, validate_manifest
 from nfv_workflow.general_gates import BACKEND, SRC, clauses, validate_translation, with_postconditions
 from nfv_workflow.source_context import function_catalog, quoted_context, scoped_context
-from test_general import Chat, FailingVerifier, fixture
+from test_general import Chat, FailingVerifier, fixture, refutation_limits
 
 
 def success():
@@ -60,7 +60,7 @@ class AnalysisTests(unittest.TestCase):
     def execute(self, responses, verifier):
         self.chat = Chat(responses)
         return asyncio.run(run(self.bundle, [self.claim], self.directory,
-                               self.chat, Limits(proof_rounds=0), verifier))
+                               self.chat, refutation_limits(proof_rounds=0), verifier))
 
     def test_positive_proof_needs_no_witness_and_binds_public_evidence(self):
         self.translation.pop("witness")
@@ -535,7 +535,7 @@ class AnalysisTests(unittest.TestCase):
         progress = io.StringIO()
         with redirect_stdout(progress):
             report = asyncio.run(run(self.bundle, [self.claim, second], self.directory,
-                                     chat, Limits(proof_rounds=0), ComponentVerifier()))
+                                     chat, refutation_limits(proof_rounds=0), ComponentVerifier()))
         self.assertEqual([row["status"] for row in report["properties"]], [REFUTED, VERIFIED], report)
         self.assertEqual(len({row["id"] for row in report["properties"]}), 2)
         self.assertEqual(len(chat.prompts), 2)
@@ -608,7 +608,7 @@ class AnalysisTests(unittest.TestCase):
                     draft["original_ensures"] = goals
                     chat = Chat([draft])
                     report = asyncio.run(run(bundle, [claim], self.directory,
-                                             chat, Limits(), Dafny(30)))
+                                             chat, refutation_limits(), Dafny(30)))
                     self.assertEqual(len(report["properties"]), 1)
                     self.assertEqual(report["properties"][0]["status"], expected, report)
                     evidence = (report["verified"] if expected == VERIFIED else report["findings"])[0]

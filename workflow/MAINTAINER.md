@@ -81,7 +81,8 @@ nfv-workflow extract --bundle .nfv-work\bundle.json --model $env:NFV_MODEL --out
 nfv-workflow run --bundle .nfv-work\bundle.json --properties .nfv-work\properties.json --model $env:NFV_MODEL --out .nfv-work\evidence
 ```
 
-`run` and general `evaluate` accept `--syntax-rounds`, `--proof-rounds`,
+`run` and general `evaluate` accept `--syntax-rounds`, `--proof-rounds-verif`,
+`--proof-rounds`, `--num-refut`,
 `--verifier-timeout`, `--[no-]simplify-refutations` and `--[no-]check-fixes`.
 `evaluate` collects fresh source and checks an AW submission; `check` is the
 offline, restricted scalar path. Use each command's `--help` for arguments.
