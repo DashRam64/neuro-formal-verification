@@ -1,0 +1,53 @@
+{
+  "run_url": "https://github.com/microsoft/neuro-formal-verification/actions/runs/46585970824",
+  "revision": "0ac77f4430b07ada5814a576b9484202077a2a11",
+  "scope": "Core Lean benchmark: ordered verification then refutation on the same frozen complete model; not the PR-reviewer pipeline.",
+  "completed": true,
+  "model": "gpt-5.6-sol",
+  "recorded_usage": {
+    "api_calls": 2939,
+    "nano_aiu": 13072099600000.0,
+    "note": "Saved SDK usage; not independently reconciled billing."
+  },
+  "predictions": {
+    "correct": 64,
+    "abstain": 47,
+    "incorrect": 95
+  },
+  "files": {
+    "config.json": {
+      "sha256": "18c84c8abb6a79eaeea0b4866b060a9e3898c95b3bb78dd6585e44498eaf7be6"
+    },
+    "DATA_LICENSE.md": {
+      "sha256": "a951f9708028f03044ed67405797915672bfbd3fb636887f837baea5204de170"
+    },
+    "inputs.json": {
+      "sha256": "65b97d61083a1d4cda7f71b23084976eb3e61a05f8e794d965c8cb7f80a34736"
+    },
+    "lean-version.txt": {
+      "sha256": "5362a246ce2545424db10a77de8fd4694f4cf8b0170dfd43fa727acf7f7f259b"
+    },
+    "licenses/microsoft-intent-formalization-evalplus-LICENSE": {
+      "sha256": "4eb9084a7385881c911d2d1580b8bf5301746cb78016eb83332405d730c85927"
+    },
+    "licenses/microsoft-intent-formalization-LICENSE": {
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    },
+    "licenses/openai-human-eval-LICENSE": {
+      "sha256": "bcba3de214851cce46ed5af42d6698044616eeace887c3231bc7a20474ab639e"
+    },
+    "report.md": {
+      "sha256": "0152b05d2f73f5a87d7a276c9f5cf16a263dbccf70ace64eae2dc1de8bd6d9f5"
+    },
+    "results.jsonl.gz": {
+      "sha256": "5aaa18c874709cced5161f7dd3f32a05e7a9d91969f975a27e26be00aaa5b37a",
+      "uncompressed_sha256": "48ee9ffc6fc1b9554b85e81dc3cc9a02555150df4ba603e2763fdc23d689af8d"
+    },
+    "run.log": {
+      "sha256": "181ce84d0ac96411d9e3b3f6046d322c95b9d120369d05e0e9cb4c8f4355f10f"
+    },
+    "summary.json": {
+      "sha256": "5e806b669e8401698ba0075664b3f30bd854abadab652d29c7f299bcdcdf13b3"
+    }
+  }
+}

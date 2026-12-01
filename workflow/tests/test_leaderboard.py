@@ -108,6 +108,19 @@ class LeaderboardTests(unittest.TestCase):
             self.assertEqual(len(data["leaderboard"]), 1)
             self.assertEqual(data["leaderboard"][0]["run"]["sweep_id"], "124-2")
 
+    def test_native_lean_and_legacy_dafny_keep_separate_model_configurations(self):
+        dafny, dafny_url = self.record()
+        lean, lean_url = self.record(124, day=14)
+        lean["run"].update(backend="lean", evidence_protocol=benchmark.LEAN_EVIDENCE_PROTOCOL)
+        data = self.data([(dafny, dafny_url), (lean, lean_url)])
+        self.assertEqual(len(data["leaderboard"]), 2)
+        self.assertEqual({row["backend"] for row in data["leaderboard"]}, {"dafny", "lean"})
+        self.assertEqual(data["latest"]["backend"], "lean")
+        self.assertEqual(data["backends"], ["dafny", "lean"])
+        html = leaderboard.render_site(data)
+        self.assertIn("<td>NFV / gpt-5.6-sol</td><td>lean</td>", html)
+        self.assertIn("native Dafny/Lean PR-review evidence", html)
+
     def test_bad_counts_metrics_links_dataset_and_unsupported_backends_fail_closed(self):
         original, url = self.record()
         mutations = [
@@ -121,6 +134,8 @@ class LeaderboardTests(unittest.TestCase):
             lambda s: s.update(ai_credits={"total": -1}),
             lambda s: s["run"].update(dataset_sha256="b" * 64),
             lambda s: s["run"].update(backend="lean"),
+            lambda s: s["run"].update(backend="lean", evidence_protocol="core-runner"),
+            lambda s: s["run"].update(backend="cbmc"),
             lambda s: s["run"].update(tool="unreviewed-tool"),
         ]
         for mutate in mutations:
@@ -177,6 +192,8 @@ class LeaderboardTests(unittest.TestCase):
         self.assertAlmostEqual(data["leaderboard"][0]["estimated_cost_usd"], 39.8668552)
         html = leaderboard.render_site(data)
         self.assertIn("<td>$39.87</td>", html)
+        self.assertIn('<th scope="col">Backend</th>', html)
+        self.assertIn("<td>NFV / gpt-5.6-sol</td><td>dafny</td>", html)
         self.assertIn("100 AIC = $1", html)
         self.assertIn('<th scope="col">Recall<br>(agreement)</th>', html)
         self.assertIn('<th scope="col">Precision<br>(decisive accuracy)</th>', html)
@@ -185,7 +202,7 @@ class LeaderboardTests(unittest.TestCase):
         self.assertNotIn('id="history"', html)
         self.assertNotIn('href="#history"', html)
         self.assertNotIn("Run history", html)
-        self.assertIn('<section id="submit"><details><summary>', html)
+        self.assertNotIn('<section id="submit">', html)
         self.assertNotIn('<a href="#submit">', html)
         self.assertNotIn("<details open", html)
         summary.pop("ai_credits")
@@ -193,7 +210,7 @@ class LeaderboardTests(unittest.TestCase):
         self.assertIsNone(row["estimated_cost_usd"])
         self.assertIn("<td>unavailable</td>", leaderboard.render_site(self.data([(summary, url)])))
 
-    def test_html_escapes_all_metadata_and_explains_submission_and_evidence_limits(self):
+    def test_html_escapes_all_metadata_and_disables_submission_links(self):
         summary, url = self.record()
         summary["run"]["limits"] = {"<script>": "</pre><script>alert('budget')</script>"}
         partial = self.record(124, completed=False)
@@ -205,10 +222,12 @@ class LeaderboardTests(unittest.TestCase):
         self.assertNotIn("script", page.tags)
         self.assertIn("default-src 'none'", html)
         self.assertIn("&lt;script&gt;", html)
-        for text in ("Submit a new tool", "source-correctness", "strengthened-domain",
-                     "no automatic external-tool ingestion", "artifacts expire", "Best historical"):
+        for text in ("New-tool submissions are not currently open", "source-correctness",
+                     "original-domain coverage", "artifacts expire", "Best historical"):
             self.assertIn(text, html)
-        self.assertIn(f"https://github.com/{REPO}/blob/dev/paper/LEADERBOARD.md", page.links)
+        self.assertNotIn("Submit a new tool", html)
+        self.assertNotIn("#submit", page.links)
+        self.assertNotIn(f"https://github.com/{REPO}/blob/dev/paper/LEADERBOARD.md", page.links)
         self.assertNotIn("Register your tool", html)
         self.assertTrue(all("/issues/new" not in url for url in page.links))
         self.assertIn("leaderboard.json", page.links)

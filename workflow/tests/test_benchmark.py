@@ -24,7 +24,9 @@ from nfv_workflow.followups import Options
 from nfv_workflow.general import Limits, run, select_properties
 from nfv_workflow.github import Abstain
 from nfv_workflow.outcomes import EXHAUSTED, INVALID, REFUTED, VERIFIED, InferenceFailure
+from nfv.shared.config import LEAN_PATH
 from test_general import Chat, fixture
+from test_lean_review import Chat as LeanChat, FakeLean, fixture as lean_fixture
 
 
 ROOT = Path(__file__).parents[2]
@@ -188,6 +190,105 @@ class BenchmarkTests(unittest.TestCase):
                                      verifier))
         return case, report, verifier
 
+    def native_lean_report(self, positive=False, real=False):
+        bundle, _, draft, witness, _ = lean_fixture(holds=positive)
+        case = benchmark.make_case({
+            "code": bundle["sources"]["f.py"]["text"], "entry_point": "f",
+            "docstring": "Returns the supplied integer plus one.",
+            "postcondition": "assert return_value == x + 1" if positive else "assert return_value == x",
+        }, RELEASE, REPO)
+        draft["model"] = draft["model"].replace("f.py", "subject.py")
+        draft["required_context"] = ["subject.py"]
+        if real:
+            from nfv_workflow.lean_review import Lean
+            verifier = Lean(15)
+        else:
+            verifier = FakeLean(positive=positive)
+        with redirect_stdout(io.StringIO()):
+            report = asyncio.run(run(
+                case["bundle"], case["properties"], self.directory / "lean",
+                LeanChat([draft] if positive else [draft, witness]),
+                Limits(proof_rounds=0, minimize_assumptions=False), verifier, backend="lean"))
+        return case, report, verifier
+
+    def test_native_lean_verification_refutation_and_backend_binding(self):
+        for positive in (True, False):
+            with self.subTest(positive=positive):
+                case, report, _ = self.native_lean_report(positive=positive)
+                self.assertEqual(benchmark.prediction(report, case, backend="lean"),
+                                 "correct" if positive else "incorrect")
+                with self.assertRaisesRegex(Abstain, "backend"):
+                    benchmark.prediction(report, case)
+                check = "input_domain" if positive else "witness"
+                for mutate in (
+                        lambda evidence: evidence["checks"].pop(check),
+                        lambda evidence: evidence["proof"]["result"].update(axioms=["sorryAx"]),
+                        lambda evidence: evidence.update(model_sha256="0" * 64),
+                        lambda evidence: evidence.update(backend="dafny")):
+                    changed = copy.deepcopy(report)
+                    evidence = changed["verified"][0] if positive else changed["findings"][0]
+                    mutate(evidence)
+                    with self.assertRaises(Abstain):
+                        benchmark.prediction(changed, case, backend="lean")
+
+    @unittest.skipUnless(LEAN_PATH, "Requires real Lean")
+    def test_real_lean_native_proof_domain_and_witness_scoring(self):
+        for positive in (True, False):
+            with self.subTest(positive=positive):
+                case, report, _ = self.native_lean_report(positive=positive, real=True)
+                self.assertFalse(report["errors"], report)
+                self.assertEqual(benchmark.prediction(report, case, backend="lean"),
+                                 "correct" if positive else "incorrect", report)
+
+    def test_lean_pilot_backend_is_frozen_through_worker_summary_and_publication(self):
+        prepared = self.directory / "lean-prepared"
+        run_info = benchmark.prepare(
+            self.dataset, prepared, RELEASE, "test-model", REPO, 124, 1, count=5, backend="lean")
+        self.assertEqual(benchmark.run_backend(run_info), "lean")
+        selected = self.directory / "selected.json"
+        with self.assertRaisesRegex(Abstain, "backend"):
+            benchmark.select(prepared, 0, selected, RELEASE, "test-model", "124-1")
+        benchmark.select(prepared, 0, selected, RELEASE, "test-model", "124-1", backend="lean")
+        self.assertEqual(cli.load(selected)["run"], run_info)
+
+        def fake_audit(path, limits, options, *, render_report, backend):
+            self.assertEqual(backend, "lean")
+            self.assertFalse(options.simplify or options.fixes or render_report)
+            case = cli.load(Path(path).parent / "input.json")
+            report = self.abstention_report(case)
+            report["backend"] = backend
+            cli.save(Path(path).parent / "report.json", report)
+
+        with patch.dict(os.environ, {**self.environment, "NFV_BACKEND": "dafny"}, clear=True), \
+                patch.object(benchmark, "audit", side_effect=fake_audit) as audit, \
+                patch.object(sandbox, "submit"), redirect_stdout(io.StringIO()):
+            benchmark.worker(selected, self.evidence / "lean")
+        self.assertEqual(audit.call_count, 5)
+        summary = benchmark.summarize(prepared, self.evidence, self.directory / "stats")
+        self.assertTrue(summary["completed"])
+        self.assertEqual(summary["run"]["backend"], "lean")
+        self.assertEqual(summary["predictions"]["abstain"], 5)
+        api = PublicationAPI()
+        benchmark.publish(summary, api, REPO, "General")
+        self.assertIn("| test-model | lean |", api.dashboard_body())
+        case_id = cli.load(selected)["cases"][0]["id"]
+        report_path = self.evidence / "lean" / case_id / "report.json"
+        report = cli.load(report_path)
+        report["backend"] = "dafny"
+        cli.save(report_path, report)
+        with self.assertRaisesRegex(Abstain, "backend"):
+            benchmark.summarize(prepared, self.evidence, self.directory / "drift")
+
+    def test_invalid_or_unregistered_lean_backend_fails_before_inference(self):
+        for backend in ("", "Lean", "cbmc", None):
+            with self.subTest(backend=backend), self.assertRaises(Abstain):
+                benchmark.prepare(self.dataset, self.directory / "invalid", RELEASE,
+                                  "test-model", REPO, 123, 1, backend=backend)
+        for bad in ({"backend": "lean"}, {"backend": "cbmc"},
+                    {"backend": "lean", "evidence_protocol": "core-runner"}):
+            with self.subTest(run=bad), self.assertRaises(Abstain):
+                benchmark.run_backend(bad)
+
     def backup_shard(self, shard, keep_primary=False):
         primary = self.write_shard(shard)
         backup = self.directory / "agent-backups" / f"{shard:08x}-agent" / "sandbox/agent/logs/nfv-bench"
@@ -200,6 +301,7 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(len(self.inputs), 206)
         self.assertEqual(self.run_info["limits"], asdict(replace(Limits(), minimize_assumptions=False)))
         self.assertEqual(self.run_info["model"], "test-model")
+        self.assertEqual(self.run_info["backend"], "dafny")
         source_entries = {entry["entry_id"]: entry for entry in cli.load(self.dataset)["entries"]}
         for record in self.manifest["cases"]:
             case = self.inputs[record["id"]]
@@ -236,7 +338,8 @@ class BenchmarkTests(unittest.TestCase):
         payload = self.prepared / "shards/0.json"
         output = self.evidence / "shard-0"
 
-        def fake_audit(path, limits, options, *, render_report):
+        def fake_audit(path, limits, options, *, render_report, backend):
+            self.assertEqual(backend, "dafny")
             case = cli.load(Path(path).parent / "input.json")
             cli.save(Path(path).parent / "report.json", self.abstention_report(case))
 
@@ -261,6 +364,30 @@ class BenchmarkTests(unittest.TestCase):
             benchmark.select(self.prepared, 1, self.directory / "invalid.json",
                              RELEASE, "test-model", "123-1")
 
+    def test_seeded_pilots_repeat_identical_blinded_inputs_across_models(self):
+        samples = []
+        for index, model in enumerate(("model-a", "model-b", "model-c")):
+            target = self.directory / model
+            benchmark.prepare(self.dataset, target, RELEASE, model, REPO, index + 1, 1,
+                              count=5, sample_seed="prompt-protocol-v1")
+            manifest, inputs = benchmark.prepared_cases(target)
+            samples.append([record["entry_id"] for record in manifest["cases"]])
+            self.assertEqual(manifest["run"]["model"], model)
+            self.assertEqual(manifest["run"]["sample_seed"], "prompt-protocol-v1")
+            blinded = json.dumps(list(inputs.values()))
+            for field in ('"label"', '"entry_id"', '"sample_seed"', model):
+                self.assertNotIn(field, blinded)
+        self.assertEqual(samples[0], samples[1])
+        self.assertEqual(samples[0], samples[2])
+        self.assertEqual(len(set(samples[0])), 5)
+        with self.assertRaises(Abstain):
+            benchmark.prepare(self.dataset, self.directory / "full", RELEASE, "model", REPO,
+                              4, 1, sample_seed="prompt-protocol-v1")
+        for seed in (None, "bad seed", "x" * 81):
+            with self.subTest(seed=seed), self.assertRaises(Abstain):
+                benchmark.prepare(self.dataset, self.directory / "invalid", RELEASE, "model",
+                                  REPO, 4, 1, count=5, sample_seed=seed)
+
     def test_pilot_accuracy_and_missing_results_use_five_as_denominator(self):
         self.prepared = self.directory / "pilot"
         self.run_info = benchmark.prepare(
@@ -273,7 +400,7 @@ class BenchmarkTests(unittest.TestCase):
         predictions = {case["id"]: case["label"] if index < 3 else "abstain"
                        for index, case in enumerate(manifest["cases"])}
         self.write_shard(0, predictions)
-        with patch.object(benchmark, "prediction", side_effect=lambda report, case: predictions[case["id"]]):
+        with patch.object(benchmark, "prediction", side_effect=lambda report, case, **kwargs: predictions[case["id"]]):
             summary = benchmark.summarize(self.prepared, self.evidence, self.directory / "stats")
         self.assertTrue(summary["completed"])
         self.assertEqual(summary["accuracy"], 3 / 5)
@@ -387,6 +514,8 @@ class BenchmarkTests(unittest.TestCase):
                 lambda report: report["verified"][0]["result"].update(exit_code=4),
                 lambda report: report["verified"][0]["input_domain_result"].update(outcome="verified"),
                 lambda report: report["verified"][0]["candidate"].update(property="assert True"),
+                lambda report: report.update(backend="lean"),
+                lambda report: report["verified"][0].update(backend="lean"),
                 lambda report: report.update(completed=False)):
             report = copy.deepcopy(original)
             mutate(report)
@@ -410,7 +539,8 @@ class BenchmarkTests(unittest.TestCase):
         self.assertFalse((directory / "comment.md").exists())
 
     def test_worker_checkpoints_each_case_and_uses_shared_audit_with_disabled_followups(self):
-        def fake_audit(path, limits, options, *, render_report):
+        def fake_audit(path, limits, options, *, render_report, backend):
+            self.assertEqual(backend, "dafny")
             self.assertFalse(limits.minimize_assumptions)
             self.assertFalse(options.simplify)
             self.assertFalse(options.fixes)
@@ -419,7 +549,7 @@ class BenchmarkTests(unittest.TestCase):
             case = cli.load(directory / "input.json")
             cli.save(directory / "report.json", self.abstention_report(case))
         output = self.directory / "worker"
-        with patch.dict(os.environ, self.environment, clear=True), \
+        with patch.dict(os.environ, {**self.environment, "NFV_BACKEND": "lean"}, clear=True), \
                 patch.object(benchmark, "audit", side_effect=fake_audit) as audit, \
                 patch.object(sandbox, "submit") as submit, redirect_stdout(io.StringIO()):
             result = benchmark.worker(self.payload, output)
@@ -515,7 +645,7 @@ class BenchmarkTests(unittest.TestCase):
                                        if index < 150 else "abstain")
         for shard in range(26):
             self.write_shard(shard, predictions)
-        with patch.object(benchmark, "prediction", side_effect=lambda report, case: predictions[case["id"]]):
+        with patch.object(benchmark, "prediction", side_effect=lambda report, case, **kwargs: predictions[case["id"]]):
             summary = benchmark.summarize(self.prepared, self.evidence, self.directory / "stats")
         self.assertTrue(summary["completed"])
         self.assertEqual(summary["matched"], 100)
@@ -802,6 +932,7 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(len(api.mutations), writes)
         self.assertEqual((api.discussions, api.comments), original)
         self.assertEqual(len(api.comments["discussion-2"]), 1)
+
         self.assertTrue(all("updateDiscussion" not in query for query, _ in api.mutations))
         self.assertIn("PARTIAL sweep", api.comments["discussion-1"][0]["body"])
         saved = benchmark.saved_statistics(api.comments["discussion-1"][0], REPO)
@@ -817,6 +948,24 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn("No completed full run", dashboard)
         self.assertIn(f"[{RELEASE[:10]}](https://github.com/{REPO}/commit/{RELEASE})", dashboard)
         self.assertIn("NFV SHA", dashboard)
+        self.assertIn("| Model | Backend | NFV SHA |", dashboard)
+        self.assertIn("| test-model | dafny |", dashboard)
+
+    def test_dashboard_refresh_appends_backend_column_without_inference_or_changing_archives(self):
+        summary = benchmark.summarize(self.prepared, self.evidence, self.directory / "stats")
+        summary["run"].pop("backend", None)
+        api = PublicationAPI()
+        benchmark.publish(summary, api, REPO, "General")
+        archives = copy.deepcopy(api.comments["discussion-1"])
+        original = api.comments["discussion-2"][0]["body"]
+        with patch.object(benchmark, "audit", side_effect=AssertionError("No inference")):
+            url = benchmark.refresh_dashboard(api, REPO)
+            self.assertEqual(benchmark.refresh_dashboard(api, REPO), url)
+        self.assertEqual(api.comments["discussion-1"], archives)
+        self.assertEqual(api.comments["discussion-2"][0]["body"], original)
+        self.assertEqual(len(api.comments["discussion-2"]), 2)
+        self.assertIn("| Model | Backend | NFV SHA |", api.dashboard_body())
+        self.assertIn("| test-model | dafny |", api.dashboard_body())
 
     def test_dashboard_precision_matches_archived_decisive_accuracy(self):
         summary = benchmark.summarize(self.prepared, self.evidence, self.directory / "stats")
@@ -1255,6 +1404,13 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn("WORKFLOW_SHA: ${{ github.sha }}", coordinator)
         self.assertNotIn("vars.NFV_MODEL", coordinator)
         self.assertIn("NFV_MODEL: ${{ steps.source.outputs.model }}", coordinator)
+        self.assertIn('options: ["dafny", "lean"]', coordinator)
+        self.assertIn('default: "dafny"', coordinator)
+        self.assertIn("inputs.backend || vars.NFV_BENCH_BACKEND || 'dafny'", coordinator)
+        self.assertNotIn("vars.NFV_BACKEND", coordinator)
+        self.assertIn('case "$NFV_BENCH_BACKEND" in', coordinator)
+        self.assertIn('--backend "$NFV_BENCH_BACKEND"', coordinator)
+        self.assertIn("backend: ${{ needs.prepare.outputs.backend }}", coordinator)
         self.assertIn('options: ["gpt-5.6-sol", "gpt-6.2-sol", "claude-opus-5.5"]', coordinator)
         for schedule, model in (("17 8 * * *", "gpt-5.6-sol"),
                                 ("17 9 * * *", "gpt-6.2-sol"),
@@ -1266,6 +1422,8 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn("options: [\"206\", \"5\"]", coordinator)
         self.assertIn("inputs.entries || '206'", coordinator)
         self.assertIn('--entries "$NFV_BENCH_ENTRIES"', coordinator)
+        self.assertIn('NFV_BENCH_SAMPLE_SEED: ${{ inputs.sample_seed }}', coordinator)
+        self.assertIn('--sample-seed "$NFV_BENCH_SAMPLE_SEED"', coordinator)
         self.assertIn('pattern: "*-usage"', coordinator)
         self.assertIn("--usage usage", coordinator)
         self.assertIn('--fallback agent-backups', coordinator)
@@ -1281,6 +1439,17 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn("discussions: write", coordinator)
         self.assertIn("inputs.sweep_id }}-${{ inputs.shard", worker)
         self.assertIn("model: ${{ inputs.model }}", worker)
+        self.assertIn("default: dafny", worker)
+        self.assertIn("if: inputs.backend == 'dafny'", worker)
+        self.assertIn("if: inputs.backend == 'lean'", worker)
+        self.assertIn('--backend "$NFV_BACKEND"', worker)
+        self.assertIn('echo "NFV_BACKEND=$NFV_BACKEND"', worker)
+        self.assertIn('(.run.backend // "dafny") == $backend', worker)
+        self.assertIn("6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe", worker)
+        reviewer = (ROOT / ".github/workflows/nfv-pr-review.md").read_text(encoding="utf-8")
+        lean_install = worker.split("  - name: Install pinned Lean with bundled Std\n", 1)[1].split(
+            "\n  - run:", 1)[0].split("    run: |\n", 1)[1]
+        self.assertIn(lean_install.rstrip(), reviewer)
         self.assertNotIn("nfv-source-context", worker)
         self.assertIn("NFV_CHECK_FIXES=false", worker)
         self.assertIn("NFV_SIMPLIFY_REFUTATIONS=false", worker)

@@ -11,7 +11,7 @@ import unittest
 import uuid
 from unittest.mock import patch
 
-from nfv_workflow.general import (LANGUAGE_GUIDES, Limits, reachable, run,
+from nfv_workflow.general import (LANGUAGE_GUIDES, Limits, json_answer, reachable, run,
                                   select_properties, validate_finding)
 from nfv_workflow.general_gates import annotate, validate_translation
 from nfv_workflow.github import Abstain
@@ -147,7 +147,22 @@ class GeneralTests(unittest.TestCase):
         return asyncio.run(run(bundle, claims, self.directory, chat, **kwargs))
 
     def test_default_repair_budgets(self):
-        self.assertEqual((Limits().syntax_rounds, Limits().proof_rounds), (6, 10))
+        self.assertEqual((Limits().syntax_rounds, Limits().proof_rounds), (6, 2))
+
+    def test_stage_objects_parse_without_accepting_surrounding_commentary(self):
+        _, _, translation = fixture()
+        objects = (translation, {"model": translation["model"], "assumptions": []},
+                   {"witness": {"n": 2}, "explanation": "The result includes one extra increment."},
+                   {"annotations": []})
+        for value in objects:
+            encoded = json.dumps(value)
+            with self.subTest(fields=list(value)):
+                self.assertEqual(json_answer(encoded), value)
+                for framed in ("Here is the result:\n" + encoded,
+                               encoded + "\nThe changes fix the issue.",
+                               "Explanation\n```json\n" + encoded + "\n```"):
+                    with self.assertRaises(json.JSONDecodeError):
+                        json_answer(framed)
 
     def test_context_omits_unrelated_files(self):
         bundle, claim, _ = fixture()
@@ -231,15 +246,15 @@ class GeneralTests(unittest.TestCase):
         self.assertIn(json.dumps(f"1| {first}")[1:-1], chat.prompts[0])
         self.assertNotIn('"text":', chat.prompts[0].split("\n", 1)[1])
 
-    def test_proof_repair_budget_is_ten(self):
+    def test_proof_repair_budget_is_two(self):
         bundle, claim, translation = fixture(invariant=False)
-        chat = Chat([translation] + [{"annotations": []}] * 10)
+        chat = Chat([translation] + [{"annotations": []}] * 2)
         verifier = FailingVerifier()
         report = self.execute(bundle, claim, chat, verifier=verifier)
         self.assertFalse(report["findings"])
-        self.assertEqual(len(chat.prompts), 11)
-        self.assertEqual(sum(op == "verify" for op, _ in verifier.operations), 12)
-        self.assertIn("10 proof repairs", report["failures"][0]["diagnostic"])
+        self.assertEqual(len(chat.prompts), 3)
+        self.assertEqual(sum(op == "verify" for op, _ in verifier.operations), 4)
+        self.assertIn("2 proof repairs", report["failures"][0]["diagnostic"])
         entry = report["properties"][0]
         self.assertEqual(entry["status"], "resources exhausted")
         self.assertEqual(entry["formalized"], translation["original_ensures"])
@@ -248,6 +263,16 @@ class GeneralTests(unittest.TestCase):
             if operation == "verify":
                 self.assertIn("ensures !((r == n))", source)
                 self.assertIn("method NfvWitnessCheck()", source)
+
+    def test_live_review_rejects_excess_repairs_but_retains_historical_limits(self):
+        historical = Limits(proof_rounds=10)
+        for backend in ("dafny", "lean"):
+            with self.subTest(backend=backend):
+                bundle, claim, _ = fixture()
+                chat = Chat([])
+                with self.assertRaisesRegex(ValueError, "between 0 and 2"):
+                    self.execute(bundle, claim, chat, limits=historical, backend=backend)
+                self.assertEqual(chat.prompts, [])
 
     def test_type_repair_budget_is_six(self):
         bundle, claim, translation = fixture()
@@ -414,7 +439,7 @@ class GeneralTests(unittest.TestCase):
         event.write_text("{}")
         submitted.write_text(json.dumps({"items": [{"type": "nfv_submit", "proposals": json.dumps([claim])}]}))
         async def fake_run(bundle, properties, output, model, limits):
-            self.assertEqual((limits.syntax_rounds, limits.proof_rounds), (6, 10))
+            self.assertEqual((limits.syntax_rounds, limits.proof_rounds), (6, 2))
             self.assertEqual(model, "fake-model")
             return {"findings": [], "errors": []}
         with patch.object(cli, "collect", return_value=bundle), patch.object(cli, "run_general", side_effect=fake_run):

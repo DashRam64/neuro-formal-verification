@@ -11,7 +11,7 @@ failed runs with archived partial statistics. Publication does not run inference
 
 ## Results and ranking
 
-The current prototype implementation lists the **native Dafny,
+The current prototype implementation lists the **native Dafny/Lean PR-review,
 model-conditional track**. `verified` means an accepted NFV proof of the complete
 supplied property, `refuted` an accepted witnessed NFV refutation, and `abstain`
 neither. Internal `correct`/`incorrect` prediction identifiers are preserved.
@@ -50,40 +50,28 @@ The nightly Actions workflow runs `gpt-5.6-sol`, `gpt-6.2-sol` and
 `claude-opus-5.5` at **08:17, 09:17 and 10:17 UTC**, respectively. Each run
 resolves the latest trusted `dev` to one immutable NFV SHA. It evaluates all
 206 entries with the shared repair/time budgets, without changing the PR
-reviewer's `NFV_MODEL`. GitHub may delay scheduled starts; non-cancelling
+reviewer's `NFV_MODEL`. Dafny is the default backend; scheduled runs select
+`NFV_BENCH_BACKEND` and manual runs select the `backend` input, independently of
+the PR reviewer's `NFV_BACKEND`. GitHub may delay scheduled starts; non-cancelling
 concurrency queues overlapping sweeps (up to 100 pending runs) without replacing
 an earlier model's queued run. Three daily runs spend more credits
 than one; see [maintainer operations](../workflow/MAINTAINER.md#nightly-nfv-micro-bench).
 
-## Submit a new tool
+## Tool integrations
 
-No registration is needed to read this guide or explore the benchmark.
-When ready to discuss an integration, you can optionally
-[open a tool proposal](https://github.com/microsoft/neuro-formal-verification/issues/new?template=benchmark-tool.yml)
-(creating a GitHub issue requires sign-in).
+**New-tool submissions are not currently open.** There is no tool-proposal issue
+form or public submission entry point. External-tool ingestion is not implemented.
+Current rankings accept only NFV's native Dafny/Lean PR-review evidence pipeline.
+Lean proofs use kernel/axiom checks and separate input-domain or concrete-witness
+evidence; core-runner experiments do not use this protocol and are not imported.
+Other backends need explicit admission/checker support; a new
+backend string alone cannot enter the ranking. The site rejects unsupported
+tool/backend records.
 
-1. Describe your tool.
-   Supply its repository, license, immutable commit and container digest if
-   applicable, installation instructions, reproducible adapter command, formal
-   backend/version, model and prompts, resource limits and evidence location.
-2. Run the frozen dataset on your own infrastructure. Withhold inherited labels,
-   reference/mutant identities, pair information and identifying provenance from
-   inference. Use opaque case IDs and shuffled order. Supply only source,
-   docstring, complete postcondition and necessary language/library context.
-   Record a private case-ID-to-entry-ID mapping for the scorer.
-3. Publish a durable, checksummed evidence bundle with one result per entry.
-   Include unsuccessful attempts, abstentions, all settings and actual usage.
-   Disclose manual assistance, retries, best-of selection and prior benchmark
-   exposure. Do not include credentials or private model-service configuration.
-4. Maintainers review the adapter and independently recheck the evidence with
-   pinned tools before supporting its track. Registration does **not** execute
-   your tool, approve a paid run, or automatically create a ranked entry.
-
-**External-tool ingestion and a Lean checker are not implemented yet.** The
-registration issue collects the information needed to integrate a tool.
-Current rankings accept only the existing NFV native evidence pipeline. New
-backends need explicit admission/checker support; a new backend string alone
-cannot enter the ranking. The site rejects unsupported tool/backend records.
+The proposed contract below is retained for maintainer integration work, not as
+an invitation to submit a tool. Integrations require reviewed immutable releases,
+label-blind inference, complete checksummed evidence including unsuccessful
+attempts, and independent rechecking with pinned tools.
 
 ### Proposed adapter and evidence contract
 
@@ -95,7 +83,7 @@ your-tool run --input cases.json --output results/
 
 The tool receives label-blinded cases containing `case_id`, `source`,
 `docstring`, `entry_point` and the complete `postcondition`. This is the
-submission protocol to implement, not an installed NFV adapter CLI.
+proposed adapter contract, not an installed NFV adapter CLI.
 Retain the public dataset hash and the scorer's ID mapping outside inference.
 
 ```text
@@ -151,8 +139,8 @@ explicit authorization.
 Archived aggregate statistics persist in Discussions and are revalidated before
 site generation. Native Actions evidence currently expires after seven days;
 statistics artifacts expire after 30 days. Links to expired artifacts are not
-claims of fresh proof replay. Download artifacts before expiry. External
-submissions need durable evidence hosting; aggregate historical statistics alone
+claims of fresh proof replay. Download artifacts before expiry. Future external
+integrations require durable evidence hosting; aggregate historical statistics alone
 do not establish compliance with a new checker or stricter track.
 
 Retain the [dataset license](DATA_LICENSE.md), [attribution](DATA_PROVENANCE.md)

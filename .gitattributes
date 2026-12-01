@@ -23,5 +23,6 @@ paper/results/*.jsonl -text
 paper/data/*.json -text
 paper/data/**/*.json -text
 paper/data/** -text
+benchmarks/lean/runs/** -text
 
 .github/workflows/*.lock.yml linguist-generated=true

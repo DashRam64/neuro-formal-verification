@@ -1,0 +1,45 @@
+{
+  "run": {
+    "backend": "lean",
+    "phase": "unbounded",
+    "model": "gpt-5.6-sol",
+    "revision": "f80075fc0067633cb0ea8a8011f0842bc0d72789",
+    "dataset_sha256": "88e96af01b553fe001036c5bdc4b0c27abbaa960e15181dc80d921f5e3c10e4e",
+    "inputs_sha256": "65b97d61083a1d4cda7f71b23084976eb3e61a05f8e794d965c8cb7f80a34736",
+    "total": 206,
+    "profile": "extended",
+    "budgets": {
+      "attempts": 2,
+      "max_syntax_rounds": 6,
+      "max_proof_rounds": 12,
+      "verify_budget": 300,
+      "verify_timeout": 120,
+      "llm_timeout": 600,
+      "concurrency": 24
+    }
+  },
+  "completed": false,
+  "evaluated": 79,
+  "not_evaluated": 127,
+  "matched": 67,
+  "decisive": 69,
+  "abstain": 137,
+  "accuracy": 0.32524271844660196,
+  "coverage": 0.33495145631067963,
+  "answered_accuracy": 0.9710144927536232,
+  "matrix": {
+    "correct": {
+      "correct": 67,
+      "incorrect": 0,
+      "abstain": 36
+    },
+    "incorrect": {
+      "correct": 2,
+      "incorrect": 0,
+      "abstain": 101
+    }
+  },
+  "errors": [
+    "evaluation job did not succeed"
+  ]
+}

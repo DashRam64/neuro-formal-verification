@@ -12,7 +12,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from .cli import audit, audit_limits, awf_provider, collection_status, load, propose, save
+from .cli import audit, audit_limits, awf_provider, collection_status, load, propose, save, require_backend
 from .github import Abstain
 from .outcomes import InferenceFailure
 from .summary import review_summary
@@ -69,6 +69,7 @@ def review(status=None):
     status["identity"] = bundle["identity"]
     save(output / "bundle.json", bundle)
     status["stage"] = "extraction"
+    require_backend()
     proposals = asyncio.run(propose(bundle, env["NFV_MODEL"], intent_only=True, output=output))
     if load(output / "extraction.json").get("completed") is not True:
         raise Abstain("Property extraction is incomplete")

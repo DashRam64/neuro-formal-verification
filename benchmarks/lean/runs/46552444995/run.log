@@ -1,0 +1,314 @@
+backend=lean model=claude-opus-5.5 phase=both
+entries=206 todo=206 skipped=0
+out=.nfv-work/lean-benchmark/results.jsonl
+
+--- account ---
+login            : shuvendu-lahiri
+account type     : non-EMU
+copilot plan     : enterprise
+sku              : copilot_enterprise_seat_multi_quota
+organizations    : microsoft, MicrosoftCopilot
+copilot endpoint : https://api.enterprise.githubcopilot.com
+premium quota    : 997,894 of 1,000,000 left (99.7%)
+quota resets     : 2027-01-01T00:00:00.000Z
+[1/206] HumanEval_148__r1__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[2/206] HumanEval_3__r0__reference   label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[3/206] HumanEval_9__r0__reference   label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[4/206] HumanEval_30__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[5/206] HumanEval_34__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[6/206] HumanEval_35__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[7/206] HumanEval_41__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[8/206] HumanEval_42__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[9/206] HumanEval_53__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[10/206] HumanEval_50__r9__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[11/206] HumanEval_60__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[12/206] HumanEval_66__r6__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[13/206] HumanEval_58__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[14/206] HumanEval_78__r1__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[15/206] HumanEval_81__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[16/206] HumanEval_88__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[17/206] HumanEval_93__r1__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[18/206] HumanEval_100__r1__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[19/206] HumanEval_112__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[20/206] HumanEval_110__r4__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[21/206] HumanEval_120__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[22/206] HumanEval_136__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[23/206] HumanEval_133__r0__mutant    label=incorrect pred=correct   phase=unbounded   kernel-checked verification
+[24/206] HumanEval_133__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 300s (queued 534s, out 32000 tok)
+[25/206] HumanEval_159__r2__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[26/206] HumanEval_157__r1__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[27/206] HumanEval_51__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[28/206] HumanEval_89__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[29/206] HumanEval_156__r1__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[30/206] HumanEval_36__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[31/206] HumanEval_135__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[32/206] HumanEval_5__r0__reference   label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[33/206] HumanEval_8__r0__reference   label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[34/206] HumanEval_65__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 134s (queued 439s, out 15501 tok)
+[35/206] HumanEval_26__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[36/206] HumanEval_6__r1__reference   label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[37/206] HumanEval_31__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[38/206] HumanEval_10__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[39/206] HumanEval_43__r5__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[40/206] HumanEval_77__r2__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 220s (queued 454s, out 24505 tok)
+[41/206] HumanEval_1__r2__reference   label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[42/206] HumanEval_102__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[43/206] HumanEval_87__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[44/206] HumanEval_86__r2__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 199s (queued 473s, out 23763 tok)
+[transport] slow call 123s (queued 493s, out 14813 tok)
+[45/206] HumanEval_90__r3__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[46/206] HumanEval_121__r1__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[47/206] HumanEval_116__r8__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[48/206] HumanEval_128__r2__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[49/206] HumanEval_116__r8__mutant    label=incorrect pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 284s (queued 474s, out 32000 tok)
+[50/206] HumanEval_123__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[51/206] HumanEval_151__r1__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[52/206] HumanEval_151__r1__mutant    label=incorrect pred=correct   phase=unbounded   kernel-checked verification
+[53/206] HumanEval_118__r7__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[54/206] HumanEval_163__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 122s (queued 575s, out 13631 tok)
+[55/206] HumanEval_61__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 294s (queued 532s, out 32000 tok)
+[56/206] HumanEval_33__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[57/206] HumanEval_73__r2__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[58/206] HumanEval_161__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[59/206] HumanEval_113__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 295s (queued 554s, out 32000 tok)
+[transport] slow call 284s (queued 571s, out 32000 tok)
+[transport] slow call 324s (queued 556s, out 36442 tok)
+[60/206] HumanEval_70__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 226s (queued 659s, out 25919 tok)
+[61/206] HumanEval_108__r2__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 193s (queued 717s, out 22621 tok)
+[62/206] HumanEval_105__r1__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[63/206] HumanEval_131__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[64/206] HumanEval_97__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[65/206] HumanEval_152__r1__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[66/206] HumanEval_56__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 295s (queued 697s, out 32000 tok)
+[transport] slow call 247s (queued 555s, out 29906 tok)
+[67/206] HumanEval_106__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 199s (queued 381s, out 23777 tok)
+[68/206] HumanEval_59__r1__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 208s (queued 399s, out 24276 tok)
+[69/206] HumanEval_145__r3__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 313s (queued 455s, out 34844 tok)
+[70/206] HumanEval_104__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 298s (queued 386s, out 32000 tok)
+[71/206] HumanEval_107__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[72/206] HumanEval_68__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 417s (queued 386s, out 27757 tok)
+[73/206] HumanEval_155__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 314s (queued 431s, out 35615 tok)
+[transport] slow call 294s (queued 411s, out 32000 tok)
+[transport] slow call 137s (queued 311s, out 13944 tok)
+[74/206] HumanEval_146__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[75/206] HumanEval_69__r1__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 131s (queued 245s, out 15891 tok)
+[76/206] HumanEval_37__r5__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 307s (queued 299s, out 32000 tok)
+[transport] slow call 286s (queued 253s, out 32000 tok)
+[transport] slow call 302s (queued 251s, out 32000 tok)
+[transport] slow call 158s (queued 286s, out 16885 tok)
+[transport] slow call 309s (queued 272s, out 32000 tok)
+[transport] slow call 298s (queued 263s, out 32000 tok)
+[transport] slow call 299s (queued 256s, out 32000 tok)
+[transport] slow call 297s (queued 261s, out 32000 tok)
+[transport] slow call 294s (queued 311s, out 32000 tok)
+[transport] slow call 303s (queued 252s, out 32000 tok)
+[transport] slow call 301s (queued 267s, out 32000 tok)
+[77/206] HumanEval_30__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[78/206] HumanEval_34__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[79/206] HumanEval_13__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[80/206] HumanEval_53__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[81/206] HumanEval_3__r0__mutant      label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[82/206] HumanEval_41__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[83/206] HumanEval_60__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[84/206] HumanEval_37__r5__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[85/206] HumanEval_1__r2__mutant      label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[86/206] HumanEval_50__r9__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[87/206] HumanEval_49__r1__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[88/206] HumanEval_19__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[89/206] HumanEval_44__r0__reference  label=correct   pred=incorrect phase=refuting    kernel-checked refutation
+[90/206] HumanEval_64__r0__reference  label=correct   pred=incorrect phase=refuting    kernel-checked refutation
+[91/206] HumanEval_69__r1__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[92/206] HumanEval_97__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[93/206] HumanEval_66__r6__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[94/206] HumanEval_78__r1__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[95/206] HumanEval_86__r2__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[96/206] HumanEval_88__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[transport] slow call 293s (queued 270s, out 32000 tok)
+[transport] slow call 284s (queued 268s, out 32000 tok)
+[97/206] HumanEval_90__r3__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[98/206] HumanEval_79__r0__reference  label=correct   pred=incorrect phase=refuting    kernel-checked refutation
+[99/206] HumanEval_105__r1__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[100/206] HumanEval_136__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[101/206] HumanEval_100__r1__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[102/206] HumanEval_96__r3__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[103/206] HumanEval_118__r7__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[104/206] HumanEval_44__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[105/206] HumanEval_120__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[106/206] HumanEval_123__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[107/206] HumanEval_146__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[108/206] HumanEval_159__r2__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[109/206] HumanEval_148__r1__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[110/206] HumanEval_157__r1__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[111/206] HumanEval_4__r1__mutant      label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[112/206] HumanEval_130__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[113/206] HumanEval_4__r1__reference   label=correct   pred=incorrect phase=refuting    kernel-checked refutation
+[114/206] HumanEval_8__r0__mutant      label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[115/206] HumanEval_47__r4__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[116/206] HumanEval_104__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[117/206] HumanEval_65__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[118/206] HumanEval_5__r0__mutant      label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[119/206] HumanEval_106__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[120/206] HumanEval_47__r4__reference  label=correct   pred=incorrect phase=refuting    kernel-checked refutation
+[121/206] HumanEval_13__r0__reference  label=correct   pred=incorrect phase=refuting    kernel-checked refutation
+[122/206] HumanEval_10__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[123/206] HumanEval_35__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[124/206] HumanEval_17__r2__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[125/206] HumanEval_11__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[126/206] HumanEval_20__r1__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[127/206] HumanEval_11__r0__reference  label=correct   pred=incorrect phase=refuting    kernel-checked refutation
+[128/206] HumanEval_25__r1__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[129/206] HumanEval_58__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[130/206] HumanEval_43__r5__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[131/206] HumanEval_68__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[132/206] HumanEval_49__r1__reference  label=correct   pred=incorrect phase=refuting    kernel-checked refutation
+[133/206] HumanEval_93__r1__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[134/206] HumanEval_42__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[135/206] HumanEval_64__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[136/206] HumanEval_25__r1__reference  label=correct   pred=incorrect phase=refuting    kernel-checked refutation
+[137/206] HumanEval_112__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[138/206] HumanEval_114__r4__reference label=correct   pred=incorrect phase=refuting    kernel-checked refutation
+[139/206] HumanEval_110__r4__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[140/206] HumanEval_114__r4__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[141/206] HumanEval_79__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[142/206] HumanEval_102__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[transport] slow call 310s (queued 304s, out 32000 tok)
+[143/206] HumanEval_107__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[144/206] HumanEval_103__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[145/206] HumanEval_117__r7__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[146/206] HumanEval_150__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[147/206] HumanEval_121__r1__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[148/206] HumanEval_145__r3__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[149/206] HumanEval_153__r1__reference label=correct   pred=incorrect phase=refuting    kernel-checked refutation
+[150/206] HumanEval_153__r1__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[151/206] HumanEval_143__r1__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[transport] slow call 154s (queued 261s, out 15944 tok)
+[152/206] HumanEval_61__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[153/206] HumanEval_70__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[154/206] HumanEval_155__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[155/206] HumanEval_131__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[156/206] HumanEval_115__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[157/206] HumanEval_163__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[158/206] HumanEval_56__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[159/206] HumanEval_161__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[160/206] HumanEval_113__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[161/206] HumanEval_135__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[162/206] HumanEval_33__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[163/206] HumanEval_128__r2__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[164/206] HumanEval_108__r2__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[165/206] HumanEval_89__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[166/206] HumanEval_26__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[167/206] HumanEval_6__r1__mutant      label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[168/206] HumanEval_31__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[169/206] HumanEval_59__r1__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[170/206] HumanEval_45__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[171/206] HumanEval_9__r0__mutant      label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[172/206] HumanEval_21__r1__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[173/206] HumanEval_127__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[174/206] HumanEval_115__r0__reference label=correct   pred=incorrect phase=refuting    kernel-checked refutation
+[175/206] HumanEval_67__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[176/206] HumanEval_152__r1__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[177/206] HumanEval_36__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[transport] slow call 121s (queued 156s, out 12432 tok)
+[178/206] HumanEval_141__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[179/206] HumanEval_87__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[transport] slow call 315s (queued 223s, out 34196 tok)
+[180/206] HumanEval_111__r7__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[181/206] HumanEval_67__r0__reference  label=correct   pred=incorrect phase=refuting    kernel-checked refutation
+[transport] slow call 325s (queued 182s, out 32000 tok)
+[transport] slow call 304s (queued 169s, out 32000 tok)
+[182/206] HumanEval_73__r2__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[transport] slow call 300s (queued 146s, out 32000 tok)
+[183/206] HumanEval_103__r0__reference label=correct   pred=incorrect phase=refuting    kernel-checked refutation
+[184/206] HumanEval_111__r7__reference label=correct   pred=incorrect phase=refuting    kernel-checked refutation
+[185/206] HumanEval_156__r1__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[186/206] HumanEval_81__r0__mutant     label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[transport] slow call 299s (queued 64s, out 32000 tok)
+[transport] slow call 300s (queued 59s, out 32000 tok)
+[transport] slow call 296s (queued 70s, out 32000 tok)
+[187/206] HumanEval_2__r0__reference   label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[transport] slow call 302s (queued 75s, out 32000 tok)
+[188/206] HumanEval_2__r0__mutant      label=incorrect pred=abstain   phase=refuting    no Lean proof within the budget
+[189/206] HumanEval_45__r0__reference  label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[transport] slow call 296s (queued 66s, out 32000 tok)
+[transport] slow call 297s (queued 66s, out 32000 tok)
+[190/206] HumanEval_99__r9__reference  label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[191/206] HumanEval_127__r0__reference label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[192/206] HumanEval_21__r1__reference  label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[193/206] HumanEval_150__r0__reference label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[194/206] HumanEval_71__r0__mutant     label=incorrect pred=abstain   phase=refuting    no Lean proof within the budget
+[195/206] HumanEval_96__r3__reference  label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[196/206] HumanEval_20__r1__reference  label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[197/206] HumanEval_99__r9__mutant     label=incorrect pred=abstain   phase=refuting    no Lean proof within the budget
+[198/206] HumanEval_71__r0__reference  label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[199/206] HumanEval_141__r0__reference label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[200/206] HumanEval_130__r0__reference label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[201/206] HumanEval_51__r0__mutant     label=incorrect pred=abstain   phase=refuting    no Lean proof within the budget
+[202/206] HumanEval_19__r0__reference  label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[203/206] HumanEval_17__r2__reference  label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[transport] slow call 302s (queued 45s, out 32000 tok)
+[204/206] HumanEval_117__r7__reference label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[205/206] HumanEval_77__r2__mutant     label=incorrect pred=abstain   phase=refuting    no Lean proof within the budget
+[transport] slow call 301s (queued 0s, out 32000 tok)
+[transport] slow call 299s (queued 0s, out 32000 tok)
+[transport] slow call 311s (queued 0s, out 32000 tok)
+[206/206] HumanEval_143__r1__reference label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+
+== results ==
+  entries              : 206
+
+  confusion matrix (positive class = Incorrect)
+                            pred Incorrect  pred Correct   abstain
+    label incorrect                     95             3         5
+    label correct                       15            73        15
+
+  coverage             :  90.3%  (186/206)
+  accuracy (covered)   :  90.3%
+  accuracy (overall)   :  81.6%  (abstain = error)
+  precision (Incorrect):  86.4%
+  recall    (Incorrect):  92.2%
+  F1        (Incorrect):  89.2%
+
+  SOUNDNESS VIOLATIONS : 18   <- require human triage
+    Cex on correct entry     (FP): 15
+    Verified on incorrect    (FN): 3
+
+  PAIR TEST (103 complete pairs) - does the Cex track the BUG?
+    discriminating (mutant refuted, reference NOT):   80  (77.7%)
+    non-discriminating (BOTH refuted)             :   15  <- shared cause, not the bug
+    inverted (reference refuted, mutant not)      :    0
+    missed (neither refuted)                      :    8
+
+  abstain reasons
+      20  no Lean proof within the budget
+
+--- LLM usage (read from the API, not the billing page) ---
+api calls        : 2406
+input tokens     : 9,102,968
+output tokens    : 5,870,591
+reasoning tokens : 857,030
+cached tokens    : 582,582
+AI credits (AIU) : 16012.064240
+api time         : 56,069s (mean 23.3s, max 417s)
+queued on sem    : 773,850s
+quota used reqs  : 23000
+quota remaining  : 97.70%
+quota resets     : 2027-01-01 00:00:00+00:00

@@ -1,0 +1,126 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+name: NFV manual Lean micro-benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Approved inference model
+        type: string
+        default: "claude-opus-5.5"
+      entries:
+        description: Entries per phase (10 selects five reference/mutant pairs)
+        type: choice
+        options: ["206", "10", "5"]
+        default: "206"
+      phase:
+        description: Both verifies first, then refutes using the same frozen model
+        type: choice
+        options: ["both", "unbounded", "refute"]
+        default: "both"
+      profile:
+        description: Proof-search budgets (extended spends more inference credits)
+        type: choice
+        options: ["standard", "extended"]
+        default: "standard"
+      concurrency:
+        description: Concurrent entries per phase (1-24)
+        type: number
+        default: 4
+      llm_timeout:
+        description: Per-response timeout in seconds (1-3600)
+        type: number
+        default: 600
+
+permissions:
+  contents: read
+  copilot-requests: none
+
+concurrency:
+  group: nfv-lean-bench-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    env:
+      NFV_MODEL: ${{ inputs.model }}
+      NFV_PHASE: ${{ inputs.phase }}
+      NFV_ENTRIES: ${{ inputs.entries }}
+      NFV_PROFILE: ${{ inputs.profile }}
+      NFV_CONCURRENCY: ${{ inputs.concurrency }}
+      NFV_LLM_TIMEOUT: ${{ inputs.llm_timeout }}
+    steps:
+      - name: Require explicit manual inputs and personal billing
+        env:
+          HAS_INFERENCE_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          test "$HAS_INFERENCE_TOKEN" = true || { echo "::error::COPILOT_GITHUB_TOKEN is required; no organization-billing fallback"; exit 1; }
+          test -n "$NFV_MODEL" || { echo "::error::Configure NFV_MODEL"; exit 1; }
+          case "$NFV_PHASE" in both|unbounded|refute) ;; *) echo "::error::Invalid phase"; exit 1 ;; esac
+          case "$NFV_ENTRIES" in 5|10|206) ;; *) echo "::error::Invalid entry count"; exit 1 ;; esac
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned Lean
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error \
+            https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst \
+            --output "$RUNNER_TEMP/lean.tar.zst"
+          echo "6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe  $RUNNER_TEMP/lean.tar.zst" | sha256sum --check
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/lean-4.19.0-linux/bin" >> "$GITHUB_PATH"
+      - name: Install the core inference package
+        run: python -m pip install '.[inference]'
+      - name: Freeze the selected dataset and run configuration
+        id: prepare
+        run: |
+          python -m nfv.lean_benchmark prepare \
+            --dataset paper/data/nl2post_safe.json --out .nfv-work/lean-benchmark \
+            --entries "$NFV_ENTRIES" --phase "$NFV_PHASE" \
+            --model "$NFV_MODEL" --revision "$GITHUB_SHA" --profile "$NFV_PROFILE" \
+            --concurrency "$NFV_CONCURRENCY" --llm-timeout "$NFV_LLM_TIMEOUT"
+          lean --version > .nfv-work/lean-benchmark/lean-version.txt
+          cp paper/DATA_LICENSE.md .nfv-work/lean-benchmark/DATA_LICENSE.md
+          cp -r paper/licenses .nfv-work/lean-benchmark/licenses
+          python -m paper.prepare
+      - name: Evaluate Lean models without executing benchmark source
+        id: evaluate
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          NFV_EXPECTED_LOGIN="$(gh api user --jq .login)"
+          test -n "$NFV_EXPECTED_LOGIN"
+          export NFV_EXPECTED_LOGIN
+          python -m nfv.lean_benchmark evaluate --out .nfv-work/lean-benchmark \
+            2>&1 | tee .nfv-work/lean-benchmark/run.log
+      - name: Score all selected entries, including missing results
+        if: always() && steps.prepare.outcome == 'success'
+        env:
+          EVALUATION_SUCCEEDED: ${{ steps.evaluate.outcome == 'success' }}
+        run: |
+          python -m nfv.lean_benchmark summarize --out .nfv-work/lean-benchmark \
+            --succeeded "$EVALUATION_SUCCEEDED"
+      - name: Show phase statistics in the Actions summary
+        if: always() && steps.prepare.outcome == 'success'
+        run: cat .nfv-work/lean-benchmark/report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain complete or interrupted evidence
+        if: always() && steps.prepare.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: nfv-lean-bench-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.phase }}
+          path: .nfv-work/lean-benchmark
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30

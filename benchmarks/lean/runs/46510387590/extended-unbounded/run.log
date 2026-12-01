@@ -1,0 +1,156 @@
+backend=lean model=gpt-5.6-sol phase=unbounded
+entries=206 todo=206 skipped=0
+out=.nfv-work/lean-benchmark/results.jsonl
+
+--- account ---
+login            : shuvendu-lahiri
+account type     : non-EMU
+copilot plan     : enterprise
+sku              : copilot_enterprise_seat_multi_quota
+organizations    : microsoft, MicrosoftCopilot
+copilot endpoint : https://api.enterprise.githubcopilot.com
+premium quota    : 737,152 of 1,000,000 left (73.7%)
+quota resets     : 2026-12-01T00:00:00.000Z
+[1/206] HumanEval_8__r0__reference   label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[2/206] HumanEval_30__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[3/206] HumanEval_35__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[4/206] HumanEval_34__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[5/206] HumanEval_53__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[6/206] HumanEval_60__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[7/206] HumanEval_66__r6__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[8/206] HumanEval_81__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[9/206] HumanEval_112__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[10/206] HumanEval_121__r1__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[11/206] HumanEval_136__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[12/206] HumanEval_128__r2__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[13/206] HumanEval_157__r1__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[14/206] HumanEval_150__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[15/206] HumanEval_51__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[16/206] HumanEval_89__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[17/206] HumanEval_42__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[18/206] HumanEval_50__r9__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 150s (queued 271s, out 9338 tok)
+[19/206] HumanEval_58__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[20/206] HumanEval_77__r2__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[21/206] HumanEval_78__r1__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[22/206] HumanEval_110__r4__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[23/206] HumanEval_105__r1__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[24/206] HumanEval_159__r2__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[25/206] HumanEval_163__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[26/206] HumanEval_36__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[27/206] HumanEval_156__r1__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[28/206] HumanEval_113__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[29/206] HumanEval_6__r1__reference   label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[30/206] HumanEval_3__r0__reference   label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[31/206] HumanEval_102__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[32/206] HumanEval_86__r2__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[33/206] HumanEval_133__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[34/206] HumanEval_116__r8__mutant    label=incorrect pred=correct   phase=unbounded   kernel-checked verification
+[35/206] HumanEval_120__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[36/206] HumanEval_65__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[37/206] HumanEval_19__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[38/206] HumanEval_43__r5__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[39/206] HumanEval_103__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[40/206] HumanEval_151__r1__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[41/206] HumanEval_61__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[42/206] HumanEval_56__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[43/206] HumanEval_1__r2__reference   label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[44/206] HumanEval_131__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[45/206] HumanEval_41__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[46/206] HumanEval_31__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[47/206] HumanEval_151__r1__mutant    label=incorrect pred=correct   phase=unbounded   kernel-checked verification
+[48/206] HumanEval_10__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[49/206] HumanEval_130__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[50/206] HumanEval_148__r1__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[51/206] HumanEval_155__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[52/206] HumanEval_116__r8__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[53/206] HumanEval_90__r3__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[54/206] HumanEval_87__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[55/206] HumanEval_141__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[56/206] HumanEval_33__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[57/206] HumanEval_68__r0__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[58/206] HumanEval_123__r0__reference label=correct   pred=abstain   phase=translation type check failed after 6 rounds
+[59/206] HumanEval_5__r0__reference   label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[60/206] HumanEval_123__r0__mutant    label=incorrect pred=abstain   phase=translation type check failed after 6 rounds
+[61/206] HumanEval_25__r1__reference  label=correct   pred=abstain   phase=translation type check failed after 6 rounds
+[62/206] HumanEval_104__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[63/206] HumanEval_96__r3__mutant     label=incorrect pred=abstain   phase=translation type check failed after 6 rounds
+[64/206] HumanEval_135__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 128s (queued 192s, out 6803 tok)
+[65/206] HumanEval_107__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[transport] slow call 148s (queued 140s, out 9469 tok)
+[transport] slow call 123s (queued 142s, out 7740 tok)
+[66/206] HumanEval_93__r1__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[67/206] HumanEval_145__r3__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[68/206] HumanEval_115__r0__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[69/206] HumanEval_152__r1__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[70/206] HumanEval_118__r7__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[71/206] HumanEval_44__r0__reference  label=correct   pred=abstain   phase=unbounded   type check failed after 6 rounds
+[72/206] HumanEval_73__r2__reference  label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[73/206] HumanEval_100__r1__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[74/206] HumanEval_59__r1__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[75/206] HumanEval_44__r0__mutant     label=incorrect pred=abstain   phase=unbounded   type check failed after 6 rounds
+[76/206] HumanEval_153__r1__reference label=correct   pred=correct   phase=unbounded   kernel-checked verification
+[77/206] HumanEval_25__r1__mutant     label=incorrect pred=abstain   phase=unbounded   type check failed after 6 rounds
+[78/206] HumanEval_53__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+[79/206] HumanEval_60__r0__mutant     label=incorrect pred=abstain   phase=unbounded   no Lean proof within the budget
+CopilotSession.send_and_wait failed
+Traceback (most recent call last):
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/tasks.py", line 520, in wait_for
+    return await fut
+           ^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/locks.py", line 212, in wait
+    await fut
+asyncio.exceptions.CancelledError
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/copilot/session.py", line 1559, in send_and_wait
+    await asyncio.wait_for(idle_event.wait(), timeout=timeout)
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/tasks.py", line 519, in wait_for
+    async with timeouts.timeout(timeout):
+               ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/timeouts.py", line 115, in __aexit__
+    raise TimeoutError from exc_val
+TimeoutError
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/runner/work/neuro-formal-verification/neuro-formal-verification/nfv/run.py", line 1360, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "/home/runner/work/neuro-formal-verification/neuro-formal-verification/nfv/run.py", line 1353, in main
+    return asyncio.run(main_async(args))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/runners.py", line 195, in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/asyncio/base_events.py", line 691, in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+  File "/home/runner/work/neuro-formal-verification/neuro-formal-verification/nfv/run.py", line 1194, in main_async
+    await asyncio.gather(*(worker(e) for e in todo))
+  File "/home/runner/work/neuro-formal-verification/neuro-formal-verification/nfv/run.py", line 1186, in worker
+    rec = await runner(chat, entry, args)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/neuro-formal-verification/neuro-formal-verification/nfv/run.py", line 878, in run_entry_lean
+    proof = await lean_proof.prove(
+            ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/neuro-formal-verification/neuro-formal-verification/nfv/agent/lean_proof.py", line 80, in prove
+    response = await chat.ask(
+               ^^^^^^^^^^^^^^^
+  File "/home/runner/work/neuro-formal-verification/neuro-formal-verification/nfv/shared/copilot_client.py", line 254, in ask
+    return await self._ask_once(system, prompt, timeout)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/runner/work/neuro-formal-verification/neuro-formal-verification/nfv/shared/copilot_client.py", line 333, in _ask_once
+    await session.send_and_wait(prompt, timeout=timeout)
+  File "/opt/hostedtoolcache/Python/3.12.16/x64/lib/python3.12/site-packages/copilot/session.py", line 1589, in send_and_wait
+    raise TimeoutError(f"Timeout after {timeout}s waiting for session.idle")
+TimeoutError: Timeout after 600.0s waiting for session.idle

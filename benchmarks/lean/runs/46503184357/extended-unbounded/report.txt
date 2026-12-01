@@ -1,0 +1,31 @@
+# Lean micro-benchmark: unbounded
+
+**Complete: 10/10 entries evaluated.**
+
+Scores include unevaluated entries as abstentions. These are separate core verification/refutation sweeps, not the nightly PR classifier. Results are model-conditional and dataset labels are not proved facts.
+
+```text
+== Lean micro-benchmark ==
+  entries              : 10
+
+  confusion matrix (positive class = Incorrect)
+                            pred Incorrect  pred Correct   abstain
+    label incorrect                      0             0         5
+    label correct                        0             3         2
+
+  coverage             :  30.0%  (3/10)
+  accuracy (covered)   : 100.0%
+  accuracy (overall)   :  30.0%  (abstain = error)
+
+  UNBOUNDED-ONLY MODE - refutation disabled, `Incorrect` unreachable.
+  This is a soundness test: proving a mutant is a violation.
+    proof rate on correct entries :  60.0%  (3/5)
+    proved despite incorrect label: 0  of 5   <- must be 0
+
+  SOUNDNESS VIOLATIONS : 0   <- require human triage
+    Cex on correct entry     (FP): 0
+    Verified on incorrect    (FN): 0
+
+  abstain reasons
+       7  no Lean proof within the budget
+```

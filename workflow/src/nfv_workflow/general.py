@@ -9,8 +9,9 @@ import hashlib
 import json
 import re
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+from nfv.shared.config import MAX_PROOF_ROUNDS, validate_proof_rounds
 
 from . import read_prompt
 from .check import Dafny, accepted
@@ -81,7 +82,7 @@ def require_tool(result):
 @dataclass(frozen=True)
 class Limits:
     syntax_rounds: int = 6
-    proof_rounds: int = 10
+    proof_rounds: int = MAX_PROOF_ROUNDS
     verifier_timeout: int = 60
     model_timeout: int = 240
     entry_seconds: int = 1800
@@ -90,6 +91,7 @@ class Limits:
     def __post_init__(self):
         if type(self.minimize_assumptions) is not bool:
             raise ValueError("Assumption minimization must be a boolean")
+        # Retain historical evidence limits; live inference enforces the current cap.
         if not 0 <= self.syntax_rounds <= 20 or not 0 <= self.proof_rounds <= 30:
             raise ValueError("Repair limits must be syntax 0..20 and proof 0..30")
         if min(self.verifier_timeout, self.model_timeout, self.entry_seconds) <= 0:
@@ -185,6 +187,7 @@ def reachable(verifier, model, entry, directory):
 
 async def run_property(claim, bundle, chat, directory, limits, verifier):
     from nfv.agent import refute
+    validate_proof_rounds(limits.proof_rounds)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -238,7 +241,9 @@ async def run_property(claim, bundle, chat, directory, limits, verifier):
     counters["translation_calls"] += 1
     translation = await ask("translation", "Translate this whole conjecture for verification first. "
                             "Preserve every part in the entry postconditions; do not add or split properties. "
-                            "A failing witness is not required.\n" + encoded_context)
+                            "A failing witness is not required. Return exactly one bare JSON object "
+                            "with the translation schema, no Markdown, preamble, postscript or reasoning "
+                            "outside JSON strings.\n" + encoded_context)
     if not isinstance(translation, dict):
         raise Abstain("Translation must be a structured artifact")
     current = translation["model"]
@@ -321,7 +326,13 @@ async def run_property(claim, bundle, chat, directory, limits, verifier):
                            "to match. Preserve every part of the whole conjecture, including all "
                            "conjuncts and entry postconditions. Never drop an obligation or decompose "
                            "the property into child checks. This is draft formalization, not proof repair. The first "
-                           "fully audited, type-checked translation will be frozen before verification.",
+                           "fully audited, type-checked translation will be frozen before verification. "
+                           "Use the diagnostic to fix its root cause, not just the cited token. "
+                           "Keep each callable signature (including returns/result type) on one line, "
+                           "each complete contract on one line without a semicolon, and its opening "
+                           "brace alone on a later line. Empty metadata collections are [], never null. "
+                           "Return exactly one bare JSON object, no Markdown, preamble, postscript or "
+                           "reasoning outside JSON strings.",
             "source_context": context, "metadata": {k: v for k, v in translation.items() if k != "model"},
             "current_model": current, "typecheck": diagnostics(result),
         }, ensure_ascii=False))
@@ -364,7 +375,16 @@ async def run_property(claim, bundle, chat, directory, limits, verifier):
         witness = await ask("witness", json.dumps({
             "instruction": "Verification did not succeed. Propose a concrete counterexample for "
                            "the frozen model. Return witness, explanation, and optional presentation. "
-                           "Never change the model, property, assumptions or environment contracts.",
+                           "Never change the model, property, assumptions or environment contracts. "
+                           "The witness is an object containing EVERY entry input name with a concrete "
+                           "JSON integer, boolean, or list matching its exact Dafny type. No nulls, "
+                           "symbolic expressions, output parameters or extra keys. Choose inputs that "
+                           "satisfy all frozen requires and falsify the complete original postcondition. "
+                           "If you cannot supply a counterexample, return "
+                           "{\"failure\":\"resources exhausted\",\"diagnostic\":\"specific reason\"}; "
+                           "do not return a null witness or invent inputs. Omit unused presentation. "
+                           "Return exactly one bare JSON object, no Markdown, preamble, postscript or "
+                           "reasoning outside JSON strings.",
             "source_context": context, "translation": translation,
             "verification": diagnostics(positive),
         }, ensure_ascii=False))
@@ -398,7 +418,16 @@ async def run_property(claim, bundle, chat, directory, limits, verifier):
             "instruction": "Return ONLY {\"annotations\":[{\"after\":FROZEN_LINE_NUMBER,\"text\":\"invariant ...\"}]}. "
                            "The list REPLACES the previous annotation plan. Only single-line assert (ending ;), "
                            "invariant, and decreases annotations are permitted. No computation, contracts, "
-                           "goal, witness, declarations, or original source changes. No full-model response.",
+                           "goal, witness, declarations, or original source changes. No full-model response. "
+                           "Use line numbers from frozen_model_lines, never diagnostic or previously "
+                           "annotated model line numbers. 'after' must name a non-comment code line: "
+                           "put invariants/decreases after a while header or its existing loop annotations, "
+                           "before the loop's opening brace; put asserts inside a body before the use "
+                           "that needs the fact. Include every still-needed prior annotation in the "
+                           "replacement list. Do not insert between a source tag and its code. "
+                           "Use {\"annotations\":[]} when no legal annotation helps; never null. "
+                           "Return exactly one bare JSON object, no Markdown, preamble, postscript or "
+                           "reasoning outside JSON strings.",
             "source_context": context, "frozen_model_lines": [
                 f"{i}: {line}" for i, line in enumerate(frozen.splitlines(), 1)],
             "previous_plan": plan, "negative_check": diagnostics(result),
@@ -460,14 +489,24 @@ async def run_property(claim, bundle, chat, directory, limits, verifier):
     return finding
 
 
-async def run(bundle, properties, output, chat, limits=None, verifier=None):
+async def run(bundle, properties, output, chat, limits=None, verifier=None, *, backend="dafny"):
+    if backend not in ("dafny", "lean"):
+        raise Abstain("Review backend must be dafny or lean")
     limits = limits or Limits()
-    verifier = verifier or Dafny(limits.verifier_timeout)
+    validate_proof_rounds(limits.proof_rounds)
+    if backend == "lean":
+        limits = replace(limits, minimize_assumptions=False)
+        from .lean_review import run_property as analyze
+    else:
+        analyze = run_property
+        verifier = verifier or Dafny(limits.verifier_timeout)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     report = {"schema": 3, "mode": "general-model-analysis", "completed": False, "identity": bundle["identity"],
               "limits": asdict(limits), "findings": [], "verified": [], "failures": [],
-              "errors": [], "properties": []}
+              "errors": [], "properties": [], "backend": backend}
+    if backend == "lean":
+        report["followup_status"] = "Lean keeps all assumptions frozen; optional simplification and candidate-fix follow-ups are not supported."
     account = getattr(chat, "account", None)
     if getattr(account, "login", None):
         report["authenticated_account"] = account.login
@@ -492,7 +531,7 @@ async def run(bundle, properties, output, chat, limits=None, verifier=None):
         entry.update(formalized=None, status=INVALID)
         report["properties"].append(entry)
         try:
-            finding = await run_property(claim, bundle, chat, output / claim["id"], limits, verifier)
+            finding = await analyze(claim, bundle, chat, output / claim["id"], limits, verifier)
             if finding["kind"] == "conditional-model-verification":
                 entry["status"] = VERIFIED
                 report["verified"].append(finding)
@@ -525,6 +564,11 @@ async def run(bundle, properties, output, chat, limits=None, verifier=None):
 def validate_verification(evidence, bundle):
     if evidence.get("kind") != "conditional-model-verification":
         raise Abstain("Unexpected verification evidence kind")
+    if evidence.get("backend") == "lean":
+        from .lean_review import validate_evidence
+        return validate_evidence(evidence, bundle)
+    if evidence.get("backend", "dafny") != "dafny":
+        raise Abstain("Unsupported verification backend")
     claim = evidence["candidate"]
     if select_properties([claim], bundle)[0]["id"] != claim["id"]:
         raise Abstain("Verified property identity changed")
@@ -543,6 +587,13 @@ def validate_verification(evidence, bundle):
 
 def validate_finding(finding, bundle):
     """Static replay at the trusted publisher boundary; no inference or source execution."""
+    if finding.get("backend") == "lean":
+        if finding.get("kind") != "conditional-model-refutation":
+            raise Abstain("Unexpected refutation evidence kind")
+        from .lean_review import validate_evidence
+        return validate_evidence(finding, bundle)
+    if finding.get("backend", "dafny") != "dafny":
+        raise Abstain("Unsupported refutation backend")
     from nfv.agent import refute
     claim = finding["candidate"]
     if select_properties([claim], bundle)[0]["id"] != claim["id"]:

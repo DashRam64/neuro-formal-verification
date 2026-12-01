@@ -33,8 +33,7 @@ def validate_record(summary, url, repo, dataset_hash):
             or type(run["total"]) is not int or not 1 <= run["total"] <= bench.TOTAL
             or not re.fullmatch(r"[1-9]\d*", str(run["run_id"]))):
         raise Abstain("Leaderboard run does not match the frozen benchmark")
-    if run.get("tool", "nfv") != "nfv" or run.get("backend", "dafny") != "dafny":
-        raise Abstain("Leaderboard tool/backend has no supported evidence checker")
+    bench.run_backend(run)
     sha(run["release_sha"])
     bench.publication_attempt(summary)
     bench.utc_date(summary["publication_run_created_at"])
@@ -131,7 +130,8 @@ def leaderboard_data(records, repo, dataset_hash):
                            "abstain": summary["predictions"]["abstain"]}}
 
     return {"schema": 1, "repository": repo, "dataset_sha256": dataset_hash, "models": list(MODELS),
-            "track": "native-dafny-model-conditional",
+            "track": "native-pr-review-model-conditional",
+            "backends": list(bench.BACKENDS),
             "selection": "Best historical completed full run per tool, backend and model, selected by F1.",
             "ranking": "F1 (recall = agreement; precision = decisive accuracy), then coverage, then recency.",
             "cost_conversion": {"ai_credits_per_usd": 100},
@@ -141,14 +141,13 @@ def leaderboard_data(records, repo, dataset_hash):
 def render_site(data):
     repo = data["repository"]
     home = f"https://github.com/{repo}"
-    guide = home + "/blob/dev/paper/LEADERBOARD.md"
 
     def link(url, label):
         return f'<a href="{escape(url, quote=True)}">{escape(str(label))}</a>'
 
     def table(rows, ranked=False):
         headers = (["Rank"] if ranked else []) + [
-            "Date (UTC) / statistics", "Tool / backend / model", "NFV commit / budgets", "Status",
+            "Date (UTC) / statistics", "Tool / model", "Backend", "NFV commit / budgets", "Status",
             "F1", "Recall\n(agreement)", "Precision\n(decisive accuracy)",
             "Coverage", "Wall time", "Est. cost (USD)", "Run / evidence"]
         body = []
@@ -159,7 +158,7 @@ def render_site(data):
             revision = sha(run["release_sha"])
             cells = ([str(index)] if ranked else []) + [
                 link(row["statistics_url"], bench.utc_date(row["publication_run_created_at"]).strftime("%Y-%m-%d %H:%M")),
-                escape(row["tool"].upper() + " / " + row["backend"] + " / " + run["model"]),
+                escape(row["tool"].upper() + " / " + run["model"]), escape(row["backend"]),
                 link(home + "/commit/" + revision, revision[:10])
                 + f"<details><summary>Budgets</summary><pre>{limits}</pre></details>",
                 "Complete" if row["completed"] else "PARTIAL / failed",
@@ -201,11 +200,12 @@ summary {{ cursor: pointer; }}
 <nav>{link(home, "Repository")} <a href="#leaderboard">Leaderboard</a>
 <a href="leaderboard.json">Download JSON</a></nav></header>
 <main>
-<p class="notice"><strong>Prototype: native Dafny, model-conditional track.</strong>
+<p class="notice"><strong>Prototype: native Dafny/Lean PR-review evidence, model-conditional track.</strong>
 NFV proofs and NFV refutations concern translated models under stated assumptions, not source-correctness proofs
 or confirmed source bugs. Inherited correct/incorrect labels are not independently proved ground truth.
 This track does not certify whole-file semantic equivalence or original-domain coverage.
-Lean and independently submitted tool results require an approved checker before ranking.</p>
+Each backend uses its native evidence checker; core-runner experiments are not ranked here.
+New-tool submissions are not currently open.</p>
 <section id="leaderboard"><h2>Leaderboard</h2>
 <p>{escape(data["selection"])} Active models: {escape(", ".join(MODELS))}.
 Rankings use F1, then coverage and recency.
@@ -229,25 +229,7 @@ missing accounting is unavailable, not zero.</p>
 <p>Dataset SHA-256: <code>{escape(data["dataset_sha256"])}</code>.
 {link(home + "/blob/dev/paper/DATA_LICENSE.md", "Dataset license")} and
 {link(home + "/blob/dev/paper/DATA_PROVENANCE.md", "attribution")}.</p></section>
-<section id="submit"><details><summary>Submit a new tool</summary>
-<p>Interested in contributing a tool? The {link(guide, "public submission guide")}
-describes the proposed process; no registration is needed to read it.</p>
-<ol><li>Describe the tool: include its repository, license, immutable release/container digest, Dafny or Lean version,
-model/configuration, resource limits and a reproducible adapter command.</li>
-<li>Run the frozen 206-entry benchmark on your infrastructure, withholding inherited labels,
-reference/mutant identities and pair information from inference. Return one
-<code>verified</code>, <code>refuted</code> or <code>abstain</code> record per entry.</li>
-<li>Attach a durable, checksummed evidence bundle with formal programs, proofs, exact source mappings,
-all preconditions, witnesses, tool versions, logs, budgets and usage. Never include credentials.</li>
-<li>Maintainers review the adapter and independently recheck evidence before adding a tool to a supported track.
-Registration is not automatic execution, acceptance or a paid-run authorization.
-There is currently no automatic external-tool ingestion or Lean leaderboard checker.</li></ol>
-<p>Additional preconditions must be disclosed with a checked input-domain witness.
-Original-domain and strengthened-domain submissions must be identified separately;
-a restricted-domain verification is not a full-domain proof.
-Every source line needs a mapping or explicit non-executable classification.
-Mappings establish provenance, not semantic equivalence.
-See the {link(guide, "submission protocol and artifact layout")}.</p></details></section></main>
+</main>
 <footer><p>Generated deterministically from validated, Actions-owned benchmark archives.
 The site refreshes after nightly Actions runs without additional inference.
 Older runs and failures remain in {link(home + "/actions/workflows/nfv-micro-bench.yml", "Actions")},
