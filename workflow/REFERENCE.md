@@ -31,23 +31,36 @@ gh variable set NFV_MODEL --repo OWNER/repo --body MODEL
 gh variable get NFV_MODEL --repo OWNER/repo
 ```
 
-For an installed release supporting Lean, select one review backend:
+For an installed release supporting the selected backend, set `NFV_BACKEND`
+to `dafny` (default when unset) or `lean`:
 
 ```text
-gh variable set NFV_BACKEND --repo OWNER/repo --body lean
+gh variable set NFV_BACKEND --repo OWNER/repo --body dafny
 gh variable get NFV_BACKEND --repo OWNER/repo
 ```
 
-Use `--body dafny` to switch back. Changes affect future admitted reviews;
+Use either backend value with `--body`. Changes affect future admitted reviews;
 they do not restart an existing PR's automatic attempt. Both use the same
 model and billing configuration. Unknown backend values fail before inference.
-Lean has no Dafny fallback and does not run the optional Dafny-only follow-ups.
-The nightly benchmark uses an independent `backend` dispatch input (default
-`dafny`) or `NFV_BENCH_BACKEND` for scheduled runs (unset means `dafny`).
-Changing the PR reviewer's `NFV_BACKEND` does not change benchmark selection.
+Neither backend silently falls back to the other.
 
 Set the runtime release only through [activation or upgrade](ONBOARDING.md).
 `gh aw update` and `gh aw upgrade` do not update `NFV_RELEASE_SHA`.
+
+### Backend constraints
+
+Both backends freeze the complete validated model before proof search and retain
+native models, diagnostics and proof evidence. Neither proof failure nor an
+unsupported source construct authorizes changing the property or narrowing its
+input domain.
+
+| Constraint | Dafny | Lean |
+|---|---|---|
+| Model structure | Provenance-tagged computation and complete entry contracts | Provenance-tagged definitions and a mechanically quantified whole-property goal |
+| Proof acceptance | Dafny/Z3 verification, input-domain checks and witnessed refutation | Kernel/axiom-checked whole-goal proof and separate nonempty-domain or feasible violating witness proof |
+| Proof repairs | Annotation-only; computation and contracts cannot change | Tactic-only; all definitions and assumptions stay frozen |
+| Modeling limits | Missing semantics or unjustified contracts fail model validation | Value interface: `Int`, `Nat`, `Bool` and lists of these; unsupported semantics fail model validation |
+| Proof restrictions | No inserted assumptions or changes to frozen computation/contracts | Bundled Std only; no Mathlib, `sorry`, extra axioms, unsafe/partial definitions or native evaluation |
 
 ### Secrets and billing
 

@@ -121,6 +121,62 @@ Discussion when applied; it is separate from the installed PR-comment reviewer.
 `presentation.json` are read beside the report, or supplied with `--followups`
 and `--presentation`; rendering does not rerun proofs.
 
+## Core-runner experiments
+
+The research runner is separate from the PR-reviewer engine. For either backend,
+install the inference dependency with `python -m pip install ".[inference]"`,
+then materialize benchmark sources with `python -m paper.prepare`. Install the
+selected verifier on `PATH`, or set `NFV_DAFNY_PATH` / `NFV_Z3_PATH` for Dafny
+4.11.0 / Z3 4.12.1, or `NFV_LEAN_PATH` for Lean 4.19.0.
+
+These commands make billable model calls; use an approved model and fresh output
+files:
+
+```text
+python -m nfv.run --backend dafny --phase unbounded --model MODEL --limit 1 --out paper/new-results/dafny-verify.jsonl --no-log
+python -m nfv.run --backend lean --phase unbounded --model MODEL --limit 1 --out paper/new-results/lean-verify.jsonl --no-log
+```
+
+For either backend, `--phase refute` runs isolated refutation; use a separate
+output file. The core Lean `--phase both` path verifies first, then refutes the
+same frozen model if needed; it does not use the reviewer's additional
+domain/witness protocol. Core Dafny experiments use their own phase/search policy.
+Core and reviewer measurements are not interchangeable. Search budgets, including
+the two-round proof-repair cap, bound inference; unsuccessful proofs abstain.
+See the [paper artifact](../paper/README.md) for reproduction instructions.
+
+### Manual diagnostic workflow
+
+The [manual core Lean workflow](../.github/workflows/nfv-lean-bench.yml) is a
+maintainer diagnostic, not part of client installation or the nightly reviewer
+benchmark. It runs only on explicit dispatch using the selected NFV revision,
+checksum-pinned Lean 4.19.0 and personal-credit inference through
+`COPILOT_GITHUB_TOKEN`; source checkout uses the job-scoped Actions token.
+An approved run can be dispatched with:
+
+```text
+gh workflow run nfv-lean-bench.yml --repo microsoft/neuro-formal-verification --ref dev -f entries=206 -f phase=both
+```
+
+`entries=5` selects a deterministic random pilot; `entries=10` selects five
+reference/mutant pairs. `phase=both` is ordered verification/refutation;
+`unbounded` and `refute` isolate either stage.
+The `standard` profile uses one translation attempt, three syntax rounds, two
+proof-repair rounds and 60 cumulative verifier seconds per stage; `extended`
+uses two attempts, six syntax rounds, two proof-repair rounds and 300 seconds.
+Translation attempts stop after the first validated model. Both profiles default
+to concurrency four (`1` through `24`) and 120 seconds per verifier call.
+`llm_timeout` separately bounds model responses (default 600, maximum 3600 seconds).
+Dispatching spends credits with no monetary cap.
+
+Run artifacts retain inputs, configuration, checksums, verifier version, license
+notices, raw proof evidence, usage logs and scored summaries for 30 days.
+Partial runs remain unsuccessful and count unevaluated entries as abstentions.
+Saved, validated JSONL can be continued with `nfv.lean_benchmark evaluate --resume`
+without re-evaluating completed entries. Results are not imported into the
+PR-reviewer leaderboard. Keep development run logs in Actions artifacts or
+local ignored storage, not a backend-specific results directory in the source tree.
+
 ## Nightly nfv-micro-bench
 
 For NFV maintainers operating the benchmark in this repository or a maintained
