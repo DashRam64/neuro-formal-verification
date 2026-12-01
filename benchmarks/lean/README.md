@@ -20,6 +20,114 @@ conditional on the translated model; agreement with dataset labels is not proof
 of source correctness. Tuning on these cases is benchmark-specific, not a
 held-out estimate.
 
+## Ordered same-model runs
+
+These runs use the core runner's `phase=both`: verify first, stop on a proof,
+otherwise refute the same frozen complete model. They use identical source
+inputs, prompts, core computation and budgets; only the inference model differs.
+Each linked run directory retains the downloaded artifact files, raw JSONL
+(gzip-compressed without changing its bytes), and a hash manifest.
+
+| Model / Actions run | Label matches | Disagreements | Abstentions | Overall accuracy | Decisive precision | Coverage | NFV proofs / refutations | Job elapsed | Recorded AIC |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|
+| [Opus 5.5 / 46552444995](https://github.com/microsoft/neuro-formal-verification/actions/runs/46552444995) | 168 | 18 | 20 | 81.55% | 90.32% | 90.29% | 76 / 110 | 2h13m38s | 16,012.06424 |
+| [GPT-5.6 / 46585970824](https://github.com/microsoft/neuro-formal-verification/actions/runs/46585970824) | 143 | 16 | 47 | 69.42% | 89.94% | 77.18% | 64 / 95 | 3h01m31s | 13,072.09960 |
+
+Both evaluate all 206 entries. The extended profile allows two translation
+attempts before freezing the first valid model, six translation/type-check rounds
+per attempt, twelve
+proof-repair rounds per stage, a 300-second cumulative verifier budget per
+stage, a 120-second individual verifier timeout, a 1200-second model-response
+timeout and concurrency eight. Verification success skips refutation.
+Job elapsed time comes from Actions job timestamps, not summed per-entry time.
+AIC is the sum of saved SDK `nano_aiu` divided by one billion; these are recorded
+usage totals, not independently reconciled billing.
+
+This is a budget-matched **model comparison within the Lean core runner**, not a
+budget-matched Lean/Dafny backend comparison. The nightly Dafny micro-benchmark
+uses the PR-reviewer pipeline: one original-property verification attempt with
+automatic SMT proof search, followed by up to ten LLM annotation repairs for
+refutation. It has no dedicated LLM verification-proof repair loop; core Dafny
+does. The Lean PR reviewer also has separate domain/witness checks and shared
+reviewer limits, rather than this extended core profile.
+
+These fresh ordered measurements are distinct from the independent historical
+sweeps and saved-result precedence score below. NFV proofs and refutations remain
+conditional on each translated model and its assumptions; label disagreements
+are not confirmed source bugs.
+
+### Recorded AIC hotspots
+
+[`ordered-cost-analysis.json`](ordered-cost-analysis.json) derives the following
+whole-entry costs from the retained raw records. Stage transcripts retain response
+text and elapsed time, but **not per-response usage**: exact AIC by translation,
+verification or refutation cannot be recovered. Stage response counts below are
+effort measurements, not credit allocations. Do not double-count the compatibility
+`proof` field, which aliases the last verification/refutation stage.
+
+| Final outcome | Opus entries | Opus recorded AIC (% of run) | GPT-5.6 entries | GPT-5.6 recorded AIC (% of run) |
+|---|---:|---:|---:|---:|
+| Verified | 76 | 2,021.19 (12.6%) | 64 | 2,023.35 (15.5%) |
+| Refuted | 110 | 7,522.27 (47.0%) | 95 | 4,612.94 (35.3%) |
+| Abstained | 20 | 6,468.60 (40.4%) | 47 | 6,435.81 (49.2%) |
+
+The main cost mechanism is repeated model generation, not slow Lean execution:
+
+- **Long unsuccessful verification prefixes.** Verification consumes 1,661/2,368
+  saved model responses for Opus (70.1%) and 1,895/2,939 for GPT-5.6 (64.5%).
+  Every eventually refuted entry first spends all twelve verification repair
+  rounds: 1,320 rounds for Opus and 1,140 for GPT-5.6. Once the negation is proved
+  on that frozen model, those positive goals are known to be unprovable; this
+  information was not available at the start of verification.
+- **Unproductive responses still consume the full round allowance.**
+  GPT-5.6's verification stage rejects 1,290/1,895 responses before invoking Lean:
+  941 contain an empty/comment-only proof and 349 have no tactic block.
+  Examples explicitly say the positive goal is false. These statements are not
+  accepted as evidence, correctly, but the loop keeps requesting the same goal
+  rather than transitioning early. Its 41 proof-stage abstentions spend all
+  twelve rounds in both stages; six other abstentions fail translation.
+  Opus's twenty abstentions also exhaust both stages.
+- **Opus has concentrated expensive outliers.** Its ten most expensive entries
+  consume 31.0% of run AIC, versus 16.2% for GPT-5.6. Opus records 35
+  content-filter-blocked responses across seven entries; those entries together
+  cost 4,033.26 AIC (25.2%), including their other responses. This is not an
+  attribution of that entire cost to filtering. The loop treats the blocked
+  response as missing tactics and continues; no transport retries were recorded
+  in either run.
+- **Repeated context and difficult frozen encodings amplify repairs.** Every
+  proof request sends both the frozen model and the previous complete candidate,
+  repeating all definitions, and creates a fresh SDK session. The hardest Opus
+  cases require relationships between string split implementations, character
+  predicates and recursive lists. Diagnostics show recursion-depth exhaustion,
+  unknown library lemmas and unsolved induction obligations. GPT-5.6's hardest
+  cases show failed string/list induction and decimal-rounding arithmetic.
+  Bundled Std has no Mathlib automation. The 300-second budget charges verifier
+  subprocess time, not LLM generation, so fast failed checks and malformed
+  responses can still consume all twelve expensive model rounds.
+
+| Model | Most expensive entry | Recorded AIC | Outcome |
+|---|---|---:|---|
+| Opus | `HumanEval_17__r2__reference` (`parse_music`) | 919.07 | Abstain |
+| Opus | `HumanEval_117__r7__reference` (`select_words`) | 764.96 | Abstain |
+| Opus | `HumanEval_19__r0__reference` (`sort_numbers`) | 748.55 | Abstain |
+| GPT-5.6 | `HumanEval_10__r0__reference` (`make_palindrome`) | 234.63 | Abstain |
+| GPT-5.6 | `HumanEval_161__r0__reference` (`solve`) | 230.40 | Abstain |
+| GPT-5.6 | `HumanEval_99__r9__reference` (`closest_integer`) | 219.63 | Abstain |
+
+The highest-cost Opus entry uses ten blocked verification responses, exhausts
+both twelve-round stages, and records only 4.08 seconds of proof-verifier time.
+The highest-cost GPT-5.6 entry also exhausts both stages, recording 15.76 seconds
+of proof-verifier time. These times exclude model generation and are not job
+elapsed time.
+
+Potential improvements, not applied to these runs, are to record usage per
+response/stage, bound repeated malformed/blocked/no-progress responses, give the
+positive stage a smaller explicit allowance, and send previous tactics rather
+than a second copy of the complete model. Any early stop must remain inconclusive
+until a kernel-checked proof is accepted; never treat model prose as a refutation
+or weaken a frozen goal. These observations do not quantify the savings or
+accuracy effect of an unrun policy.
+
 ## Saved-response replay
 
 [`replays/layout-fix.json`](replays/layout-fix.json) rechecks old responses after
