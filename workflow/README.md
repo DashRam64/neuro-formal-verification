@@ -6,10 +6,10 @@ Licensed under the MIT License. -->
 A prototype **neuro-formal code review** GitHub Agentic Workflow based on
 [*Neuro-Formal Verification: Agentic Language-Agnostic Formal Program Reasoning*](https://arxiv.org/abs/2608.21516).
 
-For each eligible PR, NFV reads the change and its stated intent, selects
-behavioral properties, and translates relevant source into Dafny. It attempts
+For each PR, NFV reads the change and its stated intent, selects
+behavioral properties, and translates relevant source into Dafny (default) or Lean 4. It attempts
 verification and refutation, then posts one evidence-linked PR comment.
-PR code is inspected as data, never executed.
+PR code is never executed.
 
 Same-repository PRs targeting any branch are eligible; fork PRs are
 skipped. Each PR gets one automatic attempt when opened non-draft or marked ready.
@@ -33,16 +33,22 @@ and CBMC bounded refutation.
 
 The workflow instead selects whole properties from PR intent and code. It
 jointly formalizes each property with scoped code, input conditions and helper
-contracts, allowing bounded draft repairs before freezing. It then tries Dafny
+contracts, allowing bounded draft repairs before freezing. It then tries
 verification first, followed, if needed, by witnessed refutation on the same
 frozen model.
+
+Proof repair is capped at two model rounds for either backend, excluding initial
+verifier attempts. Lean shares this allowance across verification, input-domain
+and witness/refutation checks; core benchmark profiles allow two rounds per stage.
+Syntax-repair limits are separate and unchanged. Historical benchmark evidence
+retains its original budgets.
 
 Translation uses a bare-JSON stage protocol and canonical Dafny declaration
 layout. Input domains must be justified by captured source/specifications and
 disclosed, not inferred from desired proof outcomes. Frozen proof repairs return
 only annotation insertions; they cannot change computation or contracts.
 
-For refutations, it tries to **minimize the failure condition** by removing
+For Dafny refutations, it tries to **minimize the failure condition** by removing
 dispensable assumptions with rechecks and seeking a shorter, separately proved
 statement that still fails on the accepted counterexample. Independently, it
 searches for a **model-checked candidate fix** that proves the complete original
@@ -58,7 +64,7 @@ do not measure workflow accuracy or efficiency.
 
 ```mermaid
 flowchart LR
-    PR["PR source + stated intent"] --> Properties["Selected properties<br/>+ Dafny models"]
+    PR["PR source + stated intent"] --> Properties["Selected properties<br/>+ Dafny or Lean models"]
     Properties --> Checks["Verification first,<br/>then refutation if needed"]
     Checks --> Verified["verified<br/>Property proved in the model"]
     Checks --> Refuted["refuted<br/>Model counterexample accepted"]
@@ -88,7 +94,7 @@ in the run artifact when details are compacted.
 | Report element | What the developer sees |
 |---|---|
 | Refutation | Property, counterexample input, failure sketch and relevant source |
-| Verification | Property, retained assumptions and checked Dafny contract |
+| Verification | Property, retained assumptions and checked formal contract |
 | Expandable details | Source context, model evidence and any model-checked candidate fix |
 | Evidence links | Captured source and the run's full formal models and diagnostics |
 
@@ -136,3 +142,43 @@ snapshot comments. Its [leaderboard and README statistics card](MAINTAINER.md#le
 refresh from persistent archives after each nightly Actions run, without per-run
 commits or additional inference. New-tool submissions are not currently open;
 see [scoring and integration constraints](../paper/LEADERBOARD.md).
+
+The separate [manual Lean micro-benchmark](../README.md#manual-github-actions-benchmark)
+evaluates the core Lean backend with verification first, then refutation using
+the same frozen model. Isolated verification/refutation stages remain available.
+Its standard and extended search profiles record their exact budgets in each
+run's configuration; pilots use the same cases across profiles, with a ten-entry
+paired option for balanced reference/mutant comparisons.
+It does not change the nightly benchmark dashboard.
+
+## Choose a review backend
+
+Set repository variable **`NFV_BACKEND=lean`** to use Lean, or `dafny` to use
+Dafny. Unset means Dafny. The installed reviewer automatically provisions the
+selected pinned verifier; no workflow edits or additional inference credentials
+are needed. See [configuration](REFERENCE.md) and [onboarding](ONBOARDING.md).
+
+Dafny 4.11.0 / Z3 4.12.1 uses SMT-based automation, annotation-only proof repair,
+assumption minimization and optional checked simplification/candidate-fix searches.
+Lean 4.19.0 uses bundled Std and kernel-checked tactic proofs, with axiom inspection;
+no Mathlib, `sorry`, extra axioms, unsafe/partial definitions or native evaluation.
+Both verify first, then try refutation on the **same frozen complete model**.
+Neither falls back to the other backend or treats proof failure as correctness.
+
+Lean verification also proves a nonempty input domain. Refutation proves the
+negation of the complete goal and separately checks that the displayed concrete
+input satisfies the frozen domain and violates the whole property. Its evidence
+retains native `.lean` models, proofs, diagnostics and hashes; report rendering
+and presentation refresh never rerun proofs. All assumptions stay frozen.
+Optional shorter-property and candidate-fix follow-ups are currently Dafny-only.
+
+The maintainer-only [nightly micro-benchmark](MAINTAINER.md#nightly-nfv-micro-bench)
+uses the same reviewer engine with either backend. Its dispatch `backend` input
+defaults to `dafny`; scheduled runs use `NFV_BENCH_BACKEND` (unset means `dafny`),
+independently of the PR reviewer's `NFV_BACKEND`.
+
+The Lean review value interface supports `Int`, `Nat`, `Bool` and lists of these.
+Source types, exceptional behavior and obligations must still be modeled faithfully:
+silently narrowing dynamic inputs or satisfying success properties only by matching
+exceptions is not valid. Unsupported semantics produce model-validation failures.
+This prototype does not guarantee equal coverage or proof-search success across backends.

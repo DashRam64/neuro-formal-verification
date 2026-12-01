@@ -62,7 +62,9 @@ make model calls.
 ## 2. Run the main experiments
 
 The top-level runner is **`python -m nfv.run`**. These commands run all 206
-entries with the paper budgets: **A5/R10, concurrency 24**.
+entries with **A5/R2, concurrency 24**. Current code caps proof repair at two
+rounds; retained paper results used **A5/R10**. These commands do not reproduce
+that historical search budget; use the recorded historical revision for it.
 Run each separately:
 
 Replace **`MODEL`** with an approved model ID available through your Copilot
@@ -72,24 +74,24 @@ model-service snapshots are not guaranteed to remain available.
 
 **Dafny verification**
 ```powershell
-python -m nfv.run --data paper/data/nl2post_safe.json --backend dafny-theory-lemma4 --model MODEL --phase unbounded --attempts 5 --max-proof-rounds 10 --concurrency 24 --out paper/new-results/lemma4_verify.jsonl --no-log
+python -m nfv.run --data paper/data/nl2post_safe.json --backend dafny-theory-lemma4 --model MODEL --phase unbounded --attempts 5 --max-proof-rounds 2 --concurrency 24 --out paper/new-results/lemma4_verify.jsonl --no-log
 ```
 
 **Dafny refutation**
 ```powershell
-python -m nfv.run --data paper/data/nl2post_safe.json --backend dafny-theory-lemma4 --model MODEL --phase refute --attempts 5 --max-proof-rounds 10 --concurrency 24 --out paper/new-results/lemma4_refute.jsonl --no-log
+python -m nfv.run --data paper/data/nl2post_safe.json --backend dafny-theory-lemma4 --model MODEL --phase refute --attempts 5 --max-proof-rounds 2 --concurrency 24 --out paper/new-results/lemma4_refute.jsonl --no-log
 ```
 
 **CBMC bounded refutation**
 ```powershell
-python -m nfv.run --data paper/data/nl2post_safe.json --backend cbmc-theory --model MODEL --phase bounded --attempts 5 --max-proof-rounds 10 --concurrency 24 --llm-timeout 300 --entry-deadline 1800 --out paper/new-results/cbmc_theory.jsonl --no-log
+python -m nfv.run --data paper/data/nl2post_safe.json --backend cbmc-theory --model MODEL --phase bounded --attempts 5 --max-proof-rounds 2 --concurrency 24 --llm-timeout 300 --entry-deadline 1800 --out paper/new-results/cbmc_theory.jsonl --no-log
 ```
 
 Preserved defaults: three syntax-repair rounds, five refutation witness
 attempts, unwind 10, verifier timeout 120 seconds, proof budget 60 seconds,
 and Dafny LLM timeout 600 seconds. CBMC uses its final logged resume settings:
 **300-second LLM timeout / 1,800-second entry deadline**, not a 300-second
-verifier timeout. The workflow prototype's larger repair budgets do not apply here.
+verifier timeout. Workflow and core search policies remain separate.
 
 Use **fresh output files**: the store appends. Never overwrite archived
 `paper/results`; use `--resume` only for an identical new configuration.

@@ -30,18 +30,19 @@ import asyncio
 import json
 import re
 import time
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from nfv.agent import (c_witness, invariant_agent, library_theory,
                        oracle_witness, pydocs, refute, tautology, translate,
                        ub_repair)
-from nfv.backends import dafny
+from nfv.backends import dafny, lean
 from nfv.backends.registry import BACKENDS as _BACKENDS
 from nfv.backends.registry import get as get_backend
 from nfv.metrics import ABSTAIN, CORRECT, INCORRECT, compute, render
 from nfv.shared.account import AccountError, detect_account
 from nfv.shared.copilot_client import CopilotChat, new_usage_scope
+from nfv.shared.config import MAX_PROOF_ROUNDS
 from nfv.shared.store import Store
 
 ROOT = Path(__file__).resolve().parent
@@ -180,6 +181,8 @@ async def run_entry(
     entry: dict,
     args: argparse.Namespace,
 ) -> dict:
+    if _resolve_backend(args).lang == "lean":
+        return await run_entry_lean(chat, entry, args)
     entry_id = entry["entry_id"]
     bk = _resolve_backend(args)
     started = time.time()
@@ -560,6 +563,8 @@ async def run_entry_refute(
     AND reaches a return, so the proof is gated on `nfv.agent.refute.reachable`
     -- see the module docstring for why the probe keeps the method body.
     """
+    if _resolve_backend(args).lang == "lean":
+        return await run_entry_lean(chat, entry, args)
     entry_id = entry["entry_id"]
     bk = _resolve_backend(args)
     # No abductions, per the design: on this goal a goal-visible addition to the
@@ -806,6 +811,102 @@ async def run_entry_refute(
     return _finish(rec)
 
 
+async def run_entry_lean(
+    chat: CopilotChat, entry: dict, args: argparse.Namespace,
+) -> dict:
+    from nfv.agent import lean_proof
+
+    if args.phase not in ("both", "unbounded", "refute"):
+        raise ValueError("Lean supports --phase both, unbounded or refute only")
+    if (args.attempts <= 0 or args.max_syntax_rounds <= 0
+            or args.max_proof_rounds < 0):
+        raise ValueError("Lean attempts/syntax rounds must be positive and proof rounds nonnegative")
+    bk = _resolve_backend(args)
+    started = time.time()
+    usage = new_usage_scope()
+    rec = {
+        "entry_id": entry["entry_id"], "task_id": entry.get("task_id"),
+        "entry_point": entry["entry_point"], "label": entry.get("label"),
+        "backend": bk.name, "model": args.model, "prediction": ABSTAIN,
+        "reason": "", "phase_reached": "translation",
+    }
+    if args.phase == "refute":
+        rec["mode"] = "refute"
+    elif args.phase == "both":
+        rec["algorithm"] = "verify-then-refute"
+
+    def finish() -> dict:
+        rec.update(
+            wall_s=time.time() - started, api_calls=usage.api_calls,
+            input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
+            nano_aiu=usage.nano_aiu, transport_retries=usage.transport_retries)
+        return rec
+
+    source_path = WORK / entry["entry_id"] / "source.py"
+    if not source_path.exists():
+        rec["reason"] = "missing materialized source (run python -m paper.prepare)"
+        return finish()
+    if _vacuity_gate(entry, args, rec) is not None:
+        return finish()
+    attempts = []
+    for attempt in range(1, args.attempts + 1):
+        reason = _early_stop(attempts, args, started)
+        if reason:
+            rec["reason"] = reason
+            break
+        translated = await translate.translate(
+            chat, entry, source_path, backend=bk,
+            max_rounds=args.max_syntax_rounds, timeout=args.llm_timeout)
+        attempt_record = {"attempt": attempt, "translation": asdict(translated)}
+        for key in ("final_lean", "proof_rounds", "proof_transcript",
+                    "proof_rejected_rounds", "verify_seconds"):
+            rec.pop(key, None)
+        rec.update(
+            translation_ok=translated.ok, model_lean=translated.model,
+            translation_rounds=translated.rounds,
+            translation_transcript=translated.transcript,
+            freeze_hash=translated.freeze_hash,
+            provenance_issues=translated.provenance_issues,
+            integrity_issues=translated.integrity_issues,
+            trusted_base=translated.trusted_base,
+            assumed_precondition=translated.assumed_precondition)
+        rec["attempts_used"] = attempt
+        if not translated.ok:
+            rec["reason"] = translated.reason
+            attempt_record["outcome"] = translated.reason
+            attempts.append(attempt_record)
+            continue
+        stages = (False, True) if args.phase == "both" else (args.phase == "refute",)
+        spent = 0.0
+        for refutation in stages:
+            rec["phase_reached"] = "refuting" if refutation else "unbounded"
+            proof = await lean_proof.prove(
+                chat, translated.model, entry["entry_point"],
+                refutation=refutation, max_rounds=args.max_proof_rounds,
+                timeout=args.llm_timeout, verify_budget_s=args.verify_budget,
+                verify_timeout=args.verify_timeout)
+            spent += proof.verify_seconds
+            rec.update(
+                final_lean=proof.model, proof_rounds=proof.rounds,
+                proof_transcript=proof.transcript,
+                proof_rejected_rounds=proof.rejected_rounds,
+                verify_seconds=spent, reason=proof.reason)
+            attempt_record.update(outcome=proof.reason, proof=asdict(proof))
+            if args.phase == "both":
+                attempt_record["refutation" if refutation else "verification"] = asdict(proof)
+            if proof.proved:
+                rec["prediction"] = INCORRECT if refutation else CORRECT
+                if refutation:
+                    rec["refutation_clean"] = True
+                    rec["refutation_kind"] = "kernel-checked negation of the whole property"
+                break
+        attempts.append(attempt_record)
+        if args.phase == "both" or proof.proved:
+            break
+    rec["attempt_log"] = attempts
+    return finish()
+
+
 def append_experiment(args: argparse.Namespace, m, log_path: Path, usage=None,
                       account=None) -> None:
     """Append a run entry to EXPERIMENTS.md.
@@ -978,10 +1079,19 @@ def _resolve_backend(args: argparse.Namespace) -> "Backend":
 
 async def main_async(args: argparse.Namespace) -> int:
     bk = _resolve_backend(args)
+    if bk.lang == "lean":
+        unsupported = [
+            flag for flag in ("abduce", "precondition_rescue", "oracle_witness")
+            if getattr(args, flag, False)]
+        if unsupported:
+            print("Lean does not support: " +
+                  ", ".join("--" + flag.replace("_", "-") for flag in unsupported))
+            return 2
     if bk.deprecated:
         print(f"warning: backend `{bk.name}` is DEPRECATED -- {bk.deprecated}.\n"
               f"         it still runs unchanged so published results stay reproducible.")
-    if args.phase in ("bounded", "both") and not bk.supports_bounded:
+    if (args.phase in ("bounded", "both") and not bk.supports_bounded
+            and not (bk.lang == "lean" and args.phase == "both")):
         # Silently degrading to unbounded would mislabel the run in EXPERIMENTS.md
         # and invite a comparison against bounded arms that never happened.
         print(f"backend `{bk.name}` has no bounded mode (there is no program to "
@@ -993,6 +1103,9 @@ async def main_async(args: argparse.Namespace) -> int:
         # it stops objecting would report a proof the tool never established.
         print(f"backend `{bk.name}` is a bounded model checker: it refutes by "
               f"exhibiting an execution and proves nothing. Use --phase bounded")
+        return 2
+    if bk.lang == "lean" and not args.report_only and lean.LEAN_PATH is None:
+        print("lean not found; install Lean 4 or set NFV_LEAN_PATH")
         return 2
     if args.report_only:
         # An interrupted run never reaches the auto-log step, so its results sit
@@ -1079,7 +1192,8 @@ async def main_async(args: argparse.Namespace) -> int:
 
             async def worker(entry: dict) -> None:
                 nonlocal completed
-                runner = run_entry_refute if args.phase == "refute" else run_entry
+                runner = (run_entry_lean if bk.lang == "lean" else
+                          run_entry_refute if args.phase == "refute" else run_entry)
                 rec = await runner(chat, entry, args)
                 store.append(rec)
                 completed += 1
@@ -1088,7 +1202,12 @@ async def main_async(args: argparse.Namespace) -> int:
                       f"phase={rec['phase_reached']:<11} {rec['reason'][:60]}",
                       flush=True)
 
-            await asyncio.gather(*(worker(e) for e in todo))
+            results = await asyncio.gather(
+                *(worker(e) for e in todo), return_exceptions=bk.lang == "lean")
+            errors = [result for result in results if isinstance(result, BaseException)]
+            if errors:
+                raise BaseExceptionGroup(
+                    "Lean entries failed; completed evidence retained for --resume", errors)
             usage = chat.usage
             account = chat.account
 
@@ -1133,7 +1252,10 @@ def main() -> int:
     ap.add_argument("--phase",
                     choices=["bounded", "unbounded", "both", "refute"],
                     default="both",
-                    help="`refute` runs the formal-refutation pipeline instead: "
+                    help="For Lean, `both` verifies first, then refutes an "
+                         "inconclusive goal using the same frozen model. "
+                         "Other backends use `both` for bounded then unbounded checking. "
+                         "`refute` runs the formal-refutation pipeline instead: "
                          "translate as usual, mechanically negate the entry's "
                          "postcondition, have an agent propose a violating input "
                          "as a precondition, and try to PROVE the negated goal. "
@@ -1168,7 +1290,9 @@ def main() -> int:
     ap.add_argument("--unroll", type=int, default=10)
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--max-syntax-rounds", type=int, default=3)
-    ap.add_argument("--max-proof-rounds", type=int, default=5)
+    ap.add_argument("--max-proof-rounds", type=int, choices=range(MAX_PROOF_ROUNDS + 1),
+                    default=MAX_PROOF_ROUNDS,
+                    help="LLM proof repairs per stage, excluding the initial verifier attempt (0..2)")
     ap.add_argument("--attempts", type=int, default=1,
                     help="retry the WHOLE pipeline (translate -> verify -> repair -> "
                          "abduce) up to N times, stopping at the first proof. Provability "

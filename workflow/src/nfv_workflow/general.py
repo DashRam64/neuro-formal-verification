@@ -9,8 +9,9 @@ import hashlib
 import json
 import re
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+from nfv.shared.config import MAX_PROOF_ROUNDS, validate_proof_rounds
 
 from . import read_prompt
 from .check import Dafny, accepted
@@ -81,7 +82,7 @@ def require_tool(result):
 @dataclass(frozen=True)
 class Limits:
     syntax_rounds: int = 6
-    proof_rounds: int = 10
+    proof_rounds: int = MAX_PROOF_ROUNDS
     verifier_timeout: int = 60
     model_timeout: int = 240
     entry_seconds: int = 1800
@@ -90,6 +91,7 @@ class Limits:
     def __post_init__(self):
         if type(self.minimize_assumptions) is not bool:
             raise ValueError("Assumption minimization must be a boolean")
+        # Retain historical evidence limits; live inference enforces the current cap.
         if not 0 <= self.syntax_rounds <= 20 or not 0 <= self.proof_rounds <= 30:
             raise ValueError("Repair limits must be syntax 0..20 and proof 0..30")
         if min(self.verifier_timeout, self.model_timeout, self.entry_seconds) <= 0:
@@ -185,6 +187,7 @@ def reachable(verifier, model, entry, directory):
 
 async def run_property(claim, bundle, chat, directory, limits, verifier):
     from nfv.agent import refute
+    validate_proof_rounds(limits.proof_rounds)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -486,14 +489,24 @@ async def run_property(claim, bundle, chat, directory, limits, verifier):
     return finding
 
 
-async def run(bundle, properties, output, chat, limits=None, verifier=None):
+async def run(bundle, properties, output, chat, limits=None, verifier=None, *, backend="dafny"):
+    if backend not in ("dafny", "lean"):
+        raise Abstain("Review backend must be dafny or lean")
     limits = limits or Limits()
-    verifier = verifier or Dafny(limits.verifier_timeout)
+    validate_proof_rounds(limits.proof_rounds)
+    if backend == "lean":
+        limits = replace(limits, minimize_assumptions=False)
+        from .lean_review import run_property as analyze
+    else:
+        analyze = run_property
+        verifier = verifier or Dafny(limits.verifier_timeout)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     report = {"schema": 3, "mode": "general-model-analysis", "completed": False, "identity": bundle["identity"],
               "limits": asdict(limits), "findings": [], "verified": [], "failures": [],
-              "errors": [], "properties": []}
+              "errors": [], "properties": [], "backend": backend}
+    if backend == "lean":
+        report["followup_status"] = "Lean keeps all assumptions frozen; optional simplification and candidate-fix follow-ups are not supported."
     account = getattr(chat, "account", None)
     if getattr(account, "login", None):
         report["authenticated_account"] = account.login
@@ -518,7 +531,7 @@ async def run(bundle, properties, output, chat, limits=None, verifier=None):
         entry.update(formalized=None, status=INVALID)
         report["properties"].append(entry)
         try:
-            finding = await run_property(claim, bundle, chat, output / claim["id"], limits, verifier)
+            finding = await analyze(claim, bundle, chat, output / claim["id"], limits, verifier)
             if finding["kind"] == "conditional-model-verification":
                 entry["status"] = VERIFIED
                 report["verified"].append(finding)
@@ -551,6 +564,11 @@ async def run(bundle, properties, output, chat, limits=None, verifier=None):
 def validate_verification(evidence, bundle):
     if evidence.get("kind") != "conditional-model-verification":
         raise Abstain("Unexpected verification evidence kind")
+    if evidence.get("backend") == "lean":
+        from .lean_review import validate_evidence
+        return validate_evidence(evidence, bundle)
+    if evidence.get("backend", "dafny") != "dafny":
+        raise Abstain("Unsupported verification backend")
     claim = evidence["candidate"]
     if select_properties([claim], bundle)[0]["id"] != claim["id"]:
         raise Abstain("Verified property identity changed")
@@ -569,6 +587,13 @@ def validate_verification(evidence, bundle):
 
 def validate_finding(finding, bundle):
     """Static replay at the trusted publisher boundary; no inference or source execution."""
+    if finding.get("backend") == "lean":
+        if finding.get("kind") != "conditional-model-refutation":
+            raise Abstain("Unexpected refutation evidence kind")
+        from .lean_review import validate_evidence
+        return validate_evidence(finding, bundle)
+    if finding.get("backend", "dafny") != "dafny":
+        raise Abstain("Unsupported refutation backend")
     from nfv.agent import refute
     claim = finding["candidate"]
     if select_properties([claim], bundle)[0]["id"] != claim["id"]:

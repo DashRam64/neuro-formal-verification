@@ -1,0 +1,37 @@
+# Lean micro-benchmark: refute
+
+**Complete: 206/206 entries evaluated.**
+
+Scores include unevaluated entries as abstentions. These are separate core verification/refutation sweeps, not the nightly PR classifier. Results are model-conditional and dataset labels are not proved facts.
+
+```text
+== Lean micro-benchmark ==
+  entries              : 206
+
+  confusion matrix (positive class = Incorrect)
+                            pred Incorrect  pred Correct   abstain
+    label incorrect                     79             0        24
+    label correct                        8             0        95
+
+  coverage             :  42.2%  (87/206)
+  accuracy (covered)   :  90.8%
+  accuracy (overall)   :  38.3%  (abstain = error)
+  precision (Incorrect):  90.8%
+  recall    (Incorrect):  76.7%
+  F1        (Incorrect):  83.2%
+
+  SOUNDNESS VIOLATIONS : 8   <- require human triage
+    Cex on correct entry     (FP): 8
+    Verified on incorrect    (FN): 0
+
+  PAIR TEST (103 complete pairs) - does the Cex track the BUG?
+    discriminating (mutant refuted, reference NOT):   73  (70.9%)
+    non-discriminating (BOTH refuted)             :    6  <- shared cause, not the bug
+    inverted (reference refuted, mutant not)      :    2
+    missed (neither refuted)                      :   22
+
+  abstain reasons
+     106  no Lean proof within the budget
+      11  type check failed after 3 rounds
+       2  artifact audit failed
+```

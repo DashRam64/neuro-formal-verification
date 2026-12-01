@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-"""Dafny and CBMC registry, extracted from the pinned paper source."""
+"""NFV verifier backends, including the retained paper configurations."""
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -15,6 +15,7 @@ from nfv.agent import integrity as dafny_integrity
 from nfv.backends import cbmc as cbmc_backend
 
 from nfv.backends import dafny as dafny_backend
+from nfv.backends import lean as lean_backend
 
 @dataclass(frozen=True)
 class Backend:
@@ -322,6 +323,38 @@ def _dafny_integrity(model: str, entry: str):
     return dafny_integrity.check(model, entry, lang="dafny")
 
 BACKENDS: dict[str, Backend] = {
+    "lean": Backend(
+        name="lean", lang="lean", comment="--", ext=".lean",
+        supports_bounded=False,
+        run=lean_backend.run_lean,
+        type_check=lean_backend.type_check,
+        integrity_check=lean_backend.check_model,
+        syntax_guide="""
+Use Lean 4 with the bundled `import Std` only; no Mathlib or custom imports.
+Write top-level `def` declarations with their name and signature on one line.
+Use Int for Python integers and List for lists; preserve Python's arithmetic
+and indexing semantics, including negative indices and exceptional inputs.
+Preserve loops as recursive state transitions, with checked termination.
+Do not use partial/unsafe definitions or invent fuel bounds for unbounded loops.
+If faithful semantics cannot be represented, leave a type error; never silently
+substitute a default value. Helpers must be definitions, not axioms.
+The model must contain `def <entry> ... := ...` and end with
+`def nfv_goal : Prop := ...`. Do not emit any theorem or proof placeholder.
+Use -- src: and -- synth: provenance tags. Block comments are unsupported.
+No commands, macros, elaborators, attributes, options, sorry, or native_decide.
+""",
+        proof_guide="Prove the frozen nfv_goal with Lean kernel-checked tactics.",
+        spec_block="""Translate the COMPLETE Python assertion into
+`def nfv_goal : Prop := forall <inputs>, <domain> -> <postcondition on entry(inputs)>`.
+Keep every conjunct, implication, disjunction and quantifier together.
+No proof, sorry, admit, or axiom. Use a single whole property.""",
+        pre_block="""Only documentation-stated input restrictions may appear
+in the implication's domain. With no such restrictions quantify over all
+inputs of the declared types. Never restrict inputs to help the proof.""",
+        lib_block="""Model library functions as faithful, total definitions
+using bundled Std operations. No bodyless declarations or extra axioms.""",
+        repair_context=True,
+    ),
     "dafny": Backend(
         name="dafny", lang="dafny", comment="//", ext=".dfy",
         supports_bounded=True,

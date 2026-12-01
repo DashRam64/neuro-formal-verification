@@ -1,0 +1,45 @@
+{
+  "backend": "lean",
+  "phase": "unbounded",
+  "model": "gpt-5.6-sol",
+  "revision": "cab2138bb890e44745a99fa035733f99dcf51664",
+  "dataset_sha256": "88e96af01b553fe001036c5bdc4b0c27abbaa960e15181dc80d921f5e3c10e4e",
+  "inputs_sha256": "65b97d61083a1d4cda7f71b23084976eb3e61a05f8e794d965c8cb7f80a34736",
+  "total": 206,
+  "profile": "extended",
+  "budgets": {
+    "attempts": 2,
+    "max_syntax_rounds": 6,
+    "max_proof_rounds": 12,
+    "verify_budget": 300,
+    "verify_timeout": 120,
+    "llm_timeout": 1200,
+    "concurrency": 16
+  },
+  "resumed_from": {
+    "run_id": 46510387590,
+    "config": {
+      "backend": "lean",
+      "phase": "unbounded",
+      "model": "gpt-5.6-sol",
+      "revision": "f80075fc0067633cb0ea8a8011f0842bc0d72789",
+      "dataset_sha256": "88e96af01b553fe001036c5bdc4b0c27abbaa960e15181dc80d921f5e3c10e4e",
+      "inputs_sha256": "65b97d61083a1d4cda7f71b23084976eb3e61a05f8e794d965c8cb7f80a34736",
+      "total": 206,
+      "profile": "extended",
+      "budgets": {
+        "attempts": 2,
+        "max_syntax_rounds": 6,
+        "max_proof_rounds": 12,
+        "verify_budget": 300,
+        "verify_timeout": 120,
+        "llm_timeout": 600,
+        "concurrency": 24
+      }
+    },
+    "results": {
+      "uncompressed_sha256": "4f8d24e695b176b86cbf182d9cc4055a9dfbb412be2d33c4b0169c04155eb468",
+      "compressed_sha256": "86767303abc58afd4b174d183e0a72c2a550b1cee637e207a09f88af5e453440"
+    }
+  }
+}

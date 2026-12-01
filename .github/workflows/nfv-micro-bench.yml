@@ -18,7 +18,12 @@ on:
         description: Inference model (scheduled runs evaluate all three daily)
         type: choice
         options: ["gpt-5.6-sol", "gpt-6.2-sol", "claude-opus-5.5"]
-        default: "gpt-5.6-sol"
+        default: "claude-opus-5.5"
+      backend:
+        description: Verification backend (scheduled runs use NFV_BENCH_BACKEND or dafny)
+        type: choice
+        options: ["dafny", "lean"]
+        default: "dafny"
       sample_seed:
         description: Repeatable label-blind five-entry pilot sample (empty uses fresh randomness)
         type: string
@@ -44,6 +49,7 @@ jobs:
     outputs:
       release_sha: ${{ steps.prepare.outputs.release_sha }}
       model: ${{ steps.prepare.outputs.model }}
+      backend: ${{ steps.prepare.outputs.backend }}
       sweep_id: ${{ steps.prepare.outputs.sweep_id }}
       matrix: ${{ steps.prepare.outputs.matrix }}
     steps:
@@ -53,6 +59,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HAS_INFERENCE_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN != '' }}
           NFV_MODEL: ${{ github.event_name == 'workflow_dispatch' && inputs.model || github.event.schedule == '17 9 * * *' && 'gpt-6.2-sol' || github.event.schedule == '17 10 * * *' && 'claude-opus-5.5' || 'gpt-5.6-sol' }}
+          NFV_BENCH_BACKEND: ${{ github.event_name == 'workflow_dispatch' && inputs.backend || vars.NFV_BENCH_BACKEND || 'dafny' }}
           EVENT_NAME: ${{ github.event_name }}
           WORKFLOW_SHA: ${{ github.sha }}
         run: |
@@ -62,6 +69,10 @@ jobs:
             gpt-5.6-sol|gpt-6.2-sol|claude-opus-5.5) ;;
             *) echo "::error::Unsupported benchmark model"; exit 1 ;;
           esac
+          case "$NFV_BENCH_BACKEND" in
+            dafny|lean) ;;
+            *) echo "::error::NFV_BENCH_BACKEND must be dafny or lean"; exit 1 ;;
+          esac
           if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
             release_sha="$WORKFLOW_SHA"
           else
@@ -70,6 +81,7 @@ jobs:
           [[ "$release_sha" =~ ^[0-9a-f]{40}$ ]]
           echo "release_sha=$release_sha" >> "$GITHUB_OUTPUT"
           echo "model=$NFV_MODEL" >> "$GITHUB_OUTPUT"
+          echo "backend=$NFV_BENCH_BACKEND" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.source.outputs.release_sha }}
@@ -98,6 +110,7 @@ jobs:
         env:
           NFV_RELEASE_SHA: ${{ steps.source.outputs.release_sha }}
           NFV_MODEL: ${{ steps.source.outputs.model }}
+          NFV_BENCH_BACKEND: ${{ steps.source.outputs.backend }}
           NFV_SYNTAX_ROUNDS: ${{ vars.NFV_SYNTAX_ROUNDS }}
           NFV_PROOF_ROUNDS: ${{ vars.NFV_PROOF_ROUNDS }}
           NFV_VERIFIER_TIMEOUT: ${{ vars.NFV_VERIFIER_TIMEOUT }}
@@ -107,7 +120,7 @@ jobs:
         run: |
           python -m nfv_workflow.benchmark prepare \
             --dataset nfv-plugin/paper/data/nl2post_safe.json --out prepared \
-            --release-sha "$NFV_RELEASE_SHA" --model "$NFV_MODEL" \
+            --release-sha "$NFV_RELEASE_SHA" --model "$NFV_MODEL" --backend "$NFV_BENCH_BACKEND" \
             --repository "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
             --entries "$NFV_BENCH_ENTRIES" --sample-seed "$NFV_BENCH_SAMPLE_SEED"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -134,6 +147,7 @@ jobs:
     with:
       release_sha: ${{ needs.prepare.outputs.release_sha }}
       model: ${{ needs.prepare.outputs.model }}
+      backend: ${{ needs.prepare.outputs.backend }}
       sweep_id: ${{ needs.prepare.outputs.sweep_id }}
       shard: ${{ matrix.shard }}
     secrets: inherit

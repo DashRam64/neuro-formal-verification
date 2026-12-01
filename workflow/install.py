@@ -72,6 +72,8 @@ def options(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", required=True, metavar="OWNER/REPO")
     parser.add_argument("--model", help="Approved Copilot model ID (installation default: claude-opus-5.5)")
+    parser.add_argument("--backend", choices=("dafny", "lean"),
+                        help="Review verifier (unset repository variable defaults to dafny)")
     parser.add_argument("--billing", choices=("pat", "organization"),
                         help="Inference billing (installation default: pat; organization requires an enabled org policy)")
     selection = parser.add_mutually_exclusive_group()
@@ -86,8 +88,8 @@ def options(argv=None):
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repository):
         parser.error("--repository must be OWNER/REPO")
     if args.verify_bootstrap or args.enable_after_merge:
-        if not args.pull_request or args.pull_request < 1 or args.model or args.billing is not None:
-            parser.error("Follow-up phases require --pull-request NUMBER, without --model or --billing")
+        if not args.pull_request or args.pull_request < 1 or args.model or args.billing is not None or args.backend:
+            parser.error("Follow-up phases require --pull-request NUMBER, without --model, --billing or --backend")
     else:
         if args.billing is None:
             args.billing = "pat"
@@ -412,6 +414,9 @@ class Installer:
                 if not file.is_file():
                     raise InstallError(f"Installation did not produce {path}")
                 source = file.read_text(encoding="utf-8")
+                if (self.args.backend is not None and path.endswith("nfv-pr-review.md")
+                        and "vars.NFV_BACKEND" not in source):
+                    raise InstallError("The selected release does not support --backend. Select a supporting stable release.")
                 configured = configure_copilot_permissions(source, path, self.args.billing)
                 if configured != source:
                     file.write_text(configured, encoding="utf-8", newline="\n")
@@ -456,6 +461,10 @@ class Installer:
         self.run("gh", "variable", "set", "NFV_MODEL", "--repo", self.repository, "--body", self.args.model)
         if self.run("gh", "variable", "get", "NFV_MODEL", "--repo", self.repository) != self.args.model:
             raise InstallError("Variable read-back failed: NFV_MODEL. Do not proceed with installation.")
+        if self.args.backend is not None:
+            self.run("gh", "variable", "set", "NFV_BACKEND", "--repo", self.repository, "--body", self.args.backend)
+            if self.run("gh", "variable", "get", "NFV_BACKEND", "--repo", self.repository) != self.args.backend:
+                raise InstallError("Variable read-back failed: NFV_BACKEND. Do not proceed with installation.")
         self.run("git", "push", "--set-upstream", "origin", branch)
         body = (
             f"Install the NFV prototype at immutable release {release} with model {self.args.model} "

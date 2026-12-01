@@ -1,0 +1,15 @@
+{
+  "run_url": "https://github.com/microsoft/neuro-formal-verification/actions/runs/46510387590",
+  "revision": "f80075fc0067633cb0ea8a8011f0842bc0d72789",
+  "scope": "PARTIAL: both jobs failed on model-response timeout; missing entries remain abstentions in denominator 206",
+  "files": {
+    "extended-unbounded/results.jsonl.gz": {
+      "uncompressed_sha256": "4f8d24e695b176b86cbf182d9cc4055a9dfbb412be2d33c4b0169c04155eb468",
+      "compressed_sha256": "86767303abc58afd4b174d183e0a72c2a550b1cee637e207a09f88af5e453440"
+    },
+    "standard-refute/results.jsonl.gz": {
+      "uncompressed_sha256": "445a52140ba2dee090e3919b7c3a64e7187850ee50511225ac3ab71889f0f606",
+      "compressed_sha256": "773ed958d99837655875a8848f0f79be4a7c2e96e3f2364676bc218d8e669e51"
+    }
+  }
+}

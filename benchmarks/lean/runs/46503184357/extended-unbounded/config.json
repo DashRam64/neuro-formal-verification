@@ -1,0 +1,19 @@
+{
+  "backend": "lean",
+  "phase": "unbounded",
+  "model": "gpt-5.6-sol",
+  "revision": "35473f78bcd599bc31c6f7293b364eb4ad2295ce",
+  "dataset_sha256": "88e96af01b553fe001036c5bdc4b0c27abbaa960e15181dc80d921f5e3c10e4e",
+  "inputs_sha256": "d093d3cdae540d6ab31658257bfe81614e91757a14394252c0d1deae480d209d",
+  "total": 10,
+  "profile": "extended",
+  "budgets": {
+    "attempts": 2,
+    "max_syntax_rounds": 6,
+    "max_proof_rounds": 12,
+    "verify_budget": 300,
+    "verify_timeout": 120,
+    "llm_timeout": 600,
+    "concurrency": 4
+  }
+}

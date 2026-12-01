@@ -1,0 +1,73 @@
+backend=lean model=gpt-5.6-sol phase=refute
+entries=206 todo=16 skipped=190
+out=.nfv-work/lean-benchmark/results.jsonl
+
+--- account ---
+login            : shuvendu-lahiri
+account type     : non-EMU
+copilot plan     : enterprise
+sku              : copilot_enterprise_seat_multi_quota
+organizations    : microsoft, MicrosoftCopilot
+copilot endpoint : https://api.enterprise.githubcopilot.com
+premium quota    : 711,047 of 1,000,000 left (71.1%)
+quota resets     : 2026-12-01T00:00:00.000Z
+[1/16] HumanEval_96__r3__reference  label=correct   pred=abstain   phase=translation type check failed after 3 rounds
+[2/16] HumanEval_103__r0__mutant    label=incorrect pred=incorrect phase=refuting    kernel-checked refutation
+[3/16] HumanEval_108__r2__reference label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[4/16] HumanEval_145__r3__reference label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[5/16] HumanEval_152__r1__reference label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[6/16] HumanEval_155__r0__reference label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[7/16] HumanEval_59__r1__reference  label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[8/16] HumanEval_161__r0__reference label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[9/16] HumanEval_89__r0__reference  label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[10/16] HumanEval_93__r1__reference  label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[11/16] HumanEval_99__r9__mutant     label=incorrect pred=abstain   phase=refuting    no Lean proof within the budget
+[12/16] HumanEval_104__r0__reference label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[13/16] HumanEval_99__r9__reference  label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[14/16] HumanEval_10__r0__reference  label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+[15/16] HumanEval_77__r2__mutant     label=incorrect pred=abstain   phase=refuting    no Lean proof within the budget
+[transport] slow call 750s (queued 42s, out 4100 tok)
+[16/16] HumanEval_141__r0__reference label=correct   pred=abstain   phase=refuting    no Lean proof within the budget
+
+== results ==
+  entries              : 206
+
+  confusion matrix (positive class = Incorrect)
+                            pred Incorrect  pred Correct   abstain
+    label incorrect                     79             0        24
+    label correct                        8             0        95
+
+  coverage             :  42.2%  (87/206)
+  accuracy (covered)   :  90.8%
+  accuracy (overall)   :  38.3%  (abstain = error)
+  precision (Incorrect):  90.8%
+  recall    (Incorrect):  76.7%
+  F1        (Incorrect):  83.2%
+
+  SOUNDNESS VIOLATIONS : 8   <- require human triage
+    Cex on correct entry     (FP): 8
+    Verified on incorrect    (FN): 0
+
+  PAIR TEST (103 complete pairs) - does the Cex track the BUG?
+    discriminating (mutant refuted, reference NOT):   73  (70.9%)
+    non-discriminating (BOTH refuted)             :    6  <- shared cause, not the bug
+    inverted (reference refuted, mutant not)      :    2
+    missed (neither refuted)                      :   22
+
+  abstain reasons
+     106  no Lean proof within the budget
+      11  type check failed after 3 rounds
+       2  artifact audit failed
+
+--- LLM usage (read from the API, not the billing page) ---
+api calls        : 101
+input tokens     : 221,010
+output tokens    : 241,010
+reasoning tokens : 206,754
+cached tokens    : 0
+AI credits (AIU) : 570.424000
+api time         : 5,072s (mean 50.2s, max 750s)
+queued on sem    : 3,162s
+quota used reqs  : 293000
+quota remaining  : 70.70%
+quota resets     : 2026-12-01 00:00:00+00:00

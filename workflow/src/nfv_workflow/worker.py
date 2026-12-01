@@ -20,6 +20,19 @@ def main():
     operation = options[0] if options else "verify"
     symbol = options[1] if len(options) > 1 else ""
     path = Path(source).resolve()
+    if operation in ("lean-resolve", "lean-prove"):
+        from nfv.backends import lean
+        from nfv.shared.config import LEAN_PATH
+        model = path.read_text(encoding="utf-8")
+        if operation == "lean-resolve":
+            result = lean.type_check(model, timeout=float(timeout), workdir=path.parent)
+        else:
+            result = lean.run_lean(model, timeout=float(timeout), workdir=path.parent, proposition=symbol)
+        record = result.to_dict()
+        version = subprocess.run([LEAN_PATH, "--version"], capture_output=True, text=True, timeout=10)
+        record["verifier_version"] = version.stdout.strip()
+        Path(destination).write_text(json.dumps(record, indent=2), encoding="utf-8")
+        return
     if operation not in ("resolve", "verify"):
         raise ValueError("Unsupported verifier operation")
     command = [DAFNY_PATH, operation, "--allow-warnings"]

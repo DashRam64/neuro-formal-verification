@@ -1,0 +1,24 @@
+{
+  "run_url": "https://github.com/microsoft/neuro-formal-verification/actions/runs/46415804150",
+  "revision": "effc8591f95968759640c7fa883208c811e0a747",
+  "model": "gpt-5.6-sol",
+  "budgets": {
+    "attempts": 1,
+    "max_syntax_rounds": 3,
+    "max_proof_rounds": 5,
+    "verify_budget": 60,
+    "verify_timeout": 120,
+    "llm_timeout": 600,
+    "concurrency": 4
+  },
+  "files": {
+    "unbounded/results.jsonl.gz": {
+      "uncompressed_sha256": "14eed61518c0db9d8ffd026aadb833769b93eb3c89dfd906a2461f91a67bd06e",
+      "compressed_sha256": "1ec3d8b6787971937e298ac90af07d848ce1f4b45eea2c3beb97180a7d02e5bc"
+    },
+    "refute/results.jsonl.gz": {
+      "uncompressed_sha256": "bd83c3904e116210b69fceeacba690b9600e93ad22fbcdc131906de7547b85e0",
+      "compressed_sha256": "e1ea908c5f732460466020452b5a7a961a0fbcbfa18e2e58f1d114c5a9ad4c35"
+    }
+  }
+}

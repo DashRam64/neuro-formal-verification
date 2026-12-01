@@ -52,6 +52,6 @@ Return ONLY a JSON array:
 ]
 Use language values c, cpp, java, csharp, go, javascript, typescript, python, rust.
 Return [] only if no nontrivial property can be grounded after inspection. Do NOT produce a bug verdict,
-Dafny model, Discussion body, or executable code. A separate trusted pipeline
+formal model, Discussion body, or executable code. A separate trusted pipeline
 translates each property, tries verification first, then refutation. Its only
 outcomes are refuted, verified, resources exhausted, type-check/audit failure.

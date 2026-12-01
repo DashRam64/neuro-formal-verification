@@ -13,7 +13,7 @@ class PromptTests(unittest.TestCase):
         prefix = "# Copyright (c) Microsoft Corporation.\n# Licensed under the MIT License.\n\n"
         resources = importlib.resources.files("nfv_workflow")
         prompts = [path for path in resources.iterdir() if path.name.endswith("_prompt.txt")]
-        self.assertEqual(len(prompts), 6)
+        self.assertEqual(len(prompts), 7)
         for path in prompts:
             with self.subTest(prompt=path.name):
                 raw = path.read_text(encoding="utf-8")

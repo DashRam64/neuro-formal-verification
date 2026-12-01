@@ -33,8 +33,7 @@ def validate_record(summary, url, repo, dataset_hash):
             or type(run["total"]) is not int or not 1 <= run["total"] <= bench.TOTAL
             or not re.fullmatch(r"[1-9]\d*", str(run["run_id"]))):
         raise Abstain("Leaderboard run does not match the frozen benchmark")
-    if run.get("tool", "nfv") != "nfv" or run.get("backend", "dafny") != "dafny":
-        raise Abstain("Leaderboard tool/backend has no supported evidence checker")
+    bench.run_backend(run)
     sha(run["release_sha"])
     bench.publication_attempt(summary)
     bench.utc_date(summary["publication_run_created_at"])
@@ -130,7 +129,8 @@ def leaderboard_data(records, repo, dataset_hash):
                            "abstain": summary["predictions"]["abstain"]}}
 
     return {"schema": 1, "repository": repo, "dataset_sha256": dataset_hash, "models": list(MODELS),
-            "track": "native-dafny-model-conditional",
+            "track": "native-pr-review-model-conditional",
+            "backends": list(bench.BACKENDS),
             "selection": "Latest completed full run per tool, backend and model; not best-of.",
             "ranking": "F1 (recall = agreement; precision = decisive accuracy), then coverage, then recency.",
             "cost_conversion": {"ai_credits_per_usd": 100},
@@ -148,7 +148,7 @@ def render_site(data):
 
     def table(rows, ranked=False):
         headers = (["Rank"] if ranked else []) + [
-            "Date (UTC) / statistics", "Tool / backend / model", "NFV commit / budgets", "Status",
+            "Date (UTC) / statistics", "Tool / model", "Backend", "NFV commit / budgets", "Status",
             "F1", "Recall (agreement)", "Precision (decisive accuracy)",
             "Coverage", "Wall time", "Est. cost (USD)", "Run / evidence"]
         body = []
@@ -159,7 +159,7 @@ def render_site(data):
             revision = sha(run["release_sha"])
             cells = ([str(index)] if ranked else []) + [
                 link(row["statistics_url"], bench.utc_date(row["publication_run_created_at"]).strftime("%Y-%m-%d %H:%M")),
-                escape(row["tool"].upper() + " / " + row["backend"] + " / " + run["model"]),
+                escape(row["tool"].upper() + " / " + run["model"]), escape(row["backend"]),
                 link(home + "/commit/" + revision, revision[:10])
                 + f"<details><summary>Budgets</summary><pre>{limits}</pre></details>",
                 "Complete" if row["completed"] else "PARTIAL / failed",
@@ -206,11 +206,11 @@ summary {{ cursor: pointer; }}
 <a href="#history">Run history</a>
 <a href="leaderboard.json">Download JSON</a></nav></header>
 <main><p>{latest_text}</p>
-<p class="notice"><strong>Prototype: native Dafny, model-conditional track.</strong>
+<p class="notice"><strong>Prototype: native Dafny/Lean PR-review evidence, model-conditional track.</strong>
 NFV proofs and NFV refutations concern translated models under stated assumptions, not source-correctness proofs
 or confirmed source bugs. Inherited correct/incorrect labels are not independently proved ground truth.
 This track does not certify whole-file semantic equivalence or original-domain coverage.
-Other backends require an approved checker before ranking.
+Each backend uses its native evidence checker; core-runner experiments are not ranked here.
 New-tool submissions are not currently open.</p>
 <section id="leaderboard"><h2>Leaderboard</h2>
 <p>{escape(data["selection"])} Active models: {escape(", ".join(MODELS))}.
