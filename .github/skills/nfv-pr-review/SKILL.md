@@ -52,7 +52,7 @@ stay frozen and optional simplification/candidate-fix follow-ups are unavailable
 Never silently fall back to Dafny; unsupported source semantics must fail model
 validation. No paid inference or pilot is authorized merely by choosing a backend.
 
-Confirm the target repository. Use `gpt-5.6-sol` unless the user approves another
+Confirm the target repository. Use `claude-opus-5.5` unless the user approves another
 model; confirm the account has access. Follow the onboarding guide's
 [release selection](../../../workflow/ONBOARDING.md#select-a-release): default
 to the latest published stable release, or an explicit published stable tag.

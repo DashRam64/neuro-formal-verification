@@ -173,7 +173,7 @@ class LeaderboardTests(unittest.TestCase):
         for label in ("Verified", "Refuted", "Abstain", "AI credits"):
             self.assertNotIn(f'<th scope="col">{label}</th>', html)
         self.assertIn('<section id="history"><details><summary>', html)
-        self.assertIn('<section id="submit"><details><summary>', html)
+        self.assertNotIn('<section id="submit">', html)
         self.assertNotIn('<a href="#submit">', html)
         self.assertNotIn("<details open", html)
         summary.pop("ai_credits")
@@ -181,7 +181,7 @@ class LeaderboardTests(unittest.TestCase):
         self.assertIsNone(row["estimated_cost_usd"])
         self.assertIn("<td>unavailable</td>", leaderboard.render_site(self.data([(summary, url)])))
 
-    def test_html_escapes_all_metadata_and_explains_submission_and_evidence_limits(self):
+    def test_html_escapes_all_metadata_and_disables_submission_links(self):
         summary, url = self.record()
         summary["run"]["model"] = '<script>alert("model")</script>'
         summary["run"]["limits"] = {"<script>": "</pre><script>alert('budget')</script>"}
@@ -193,10 +193,12 @@ class LeaderboardTests(unittest.TestCase):
         self.assertNotIn("script", page.tags)
         self.assertIn("default-src 'none'", html)
         self.assertIn("&lt;script&gt;", html)
-        for text in ("Submit a new tool", "source-correctness", "strengthened-domain",
-                     "no automatic external-tool ingestion", "artifacts expire", "not best-of"):
+        for text in ("New-tool submissions are not currently open", "source-correctness",
+                     "original-domain coverage", "artifacts expire", "not best-of"):
             self.assertIn(text, html)
-        self.assertIn(f"https://github.com/{REPO}/blob/dev/paper/LEADERBOARD.md", page.links)
+        self.assertNotIn("Submit a new tool", html)
+        self.assertNotIn("#submit", page.links)
+        self.assertNotIn(f"https://github.com/{REPO}/blob/dev/paper/LEADERBOARD.md", page.links)
         self.assertNotIn("Register your tool", html)
         self.assertTrue(all("/issues/new" not in url for url in page.links))
         self.assertIn("leaderboard.json", page.links)

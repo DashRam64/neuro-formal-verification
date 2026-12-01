@@ -15,7 +15,6 @@ on:
       - workflow/src/nfv_workflow/benchmark.py
       - workflow/src/nfv_workflow/leaderboard.py
       - paper/LEADERBOARD.md
-      - .github/ISSUE_TEMPLATE/benchmark-tool.yml
 
 permissions:
   contents: read

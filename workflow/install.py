@@ -71,7 +71,7 @@ def configure_copilot_permissions(source, path, billing):
 def options(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository", required=True, metavar="OWNER/REPO")
-    parser.add_argument("--model", help="Approved Copilot model ID (installation default: gpt-5.6-sol)")
+    parser.add_argument("--model", help="Approved Copilot model ID (installation default: claude-opus-5.5)")
     parser.add_argument("--backend", choices=("dafny", "lean"),
                         help="Review verifier (unset repository variable defaults to dafny)")
     parser.add_argument("--billing", choices=("pat", "organization"),
@@ -94,7 +94,7 @@ def options(argv=None):
         if args.billing is None:
             args.billing = "pat"
         if args.model is None:
-            args.model = "gpt-5.6-sol"
+            args.model = "claude-opus-5.5"
         if not re.fullmatch(MODEL, args.model) or args.pull_request:
             parser.error("Installation requires a valid --model, without --pull-request")
     for name in ("ref", "release"):

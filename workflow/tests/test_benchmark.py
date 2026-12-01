@@ -262,6 +262,30 @@ class BenchmarkTests(unittest.TestCase):
             benchmark.select(self.prepared, 1, self.directory / "invalid.json",
                              RELEASE, "test-model", "123-1")
 
+    def test_seeded_pilots_repeat_identical_blinded_inputs_across_models(self):
+        samples = []
+        for index, model in enumerate(("model-a", "model-b", "model-c")):
+            target = self.directory / model
+            benchmark.prepare(self.dataset, target, RELEASE, model, REPO, index + 1, 1,
+                              count=5, sample_seed="prompt-protocol-v1")
+            manifest, inputs = benchmark.prepared_cases(target)
+            samples.append([record["entry_id"] for record in manifest["cases"]])
+            self.assertEqual(manifest["run"]["model"], model)
+            self.assertEqual(manifest["run"]["sample_seed"], "prompt-protocol-v1")
+            blinded = json.dumps(list(inputs.values()))
+            for field in ('"label"', '"entry_id"', '"sample_seed"', model):
+                self.assertNotIn(field, blinded)
+        self.assertEqual(samples[0], samples[1])
+        self.assertEqual(samples[0], samples[2])
+        self.assertEqual(len(set(samples[0])), 5)
+        with self.assertRaises(Abstain):
+            benchmark.prepare(self.dataset, self.directory / "full", RELEASE, "model", REPO,
+                              4, 1, sample_seed="prompt-protocol-v1")
+        for seed in (None, "bad seed", "x" * 81):
+            with self.subTest(seed=seed), self.assertRaises(Abstain):
+                benchmark.prepare(self.dataset, self.directory / "invalid", RELEASE, "model",
+                                  REPO, 4, 1, count=5, sample_seed=seed)
+
     def test_pilot_accuracy_and_missing_results_use_five_as_denominator(self):
         self.prepared = self.directory / "pilot"
         self.run_info = benchmark.prepare(
@@ -1270,6 +1294,8 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn("options: [\"206\", \"5\"]", coordinator)
         self.assertIn("inputs.entries || '206'", coordinator)
         self.assertIn('--entries "$NFV_BENCH_ENTRIES"', coordinator)
+        self.assertIn('NFV_BENCH_SAMPLE_SEED: ${{ inputs.sample_seed }}', coordinator)
+        self.assertIn('--sample-seed "$NFV_BENCH_SAMPLE_SEED"', coordinator)
         self.assertIn('pattern: "*-usage"', coordinator)
         self.assertIn("--usage usage", coordinator)
         self.assertIn('--fallback agent-backups', coordinator)

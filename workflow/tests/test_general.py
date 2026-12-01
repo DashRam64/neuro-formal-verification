@@ -11,7 +11,7 @@ import unittest
 import uuid
 from unittest.mock import patch
 
-from nfv_workflow.general import (LANGUAGE_GUIDES, Limits, reachable, run,
+from nfv_workflow.general import (LANGUAGE_GUIDES, Limits, json_answer, reachable, run,
                                   select_properties, validate_finding)
 from nfv_workflow.general_gates import annotate, validate_translation
 from nfv_workflow.github import Abstain
@@ -148,6 +148,21 @@ class GeneralTests(unittest.TestCase):
 
     def test_default_repair_budgets(self):
         self.assertEqual((Limits().syntax_rounds, Limits().proof_rounds), (6, 10))
+
+    def test_stage_objects_parse_without_accepting_surrounding_commentary(self):
+        _, _, translation = fixture()
+        objects = (translation, {"model": translation["model"], "assumptions": []},
+                   {"witness": {"n": 2}, "explanation": "The result includes one extra increment."},
+                   {"annotations": []})
+        for value in objects:
+            encoded = json.dumps(value)
+            with self.subTest(fields=list(value)):
+                self.assertEqual(json_answer(encoded), value)
+                for framed in ("Here is the result:\n" + encoded,
+                               encoded + "\nThe changes fix the issue.",
+                               "Explanation\n```json\n" + encoded + "\n```"):
+                    with self.assertRaises(json.JSONDecodeError):
+                        json_answer(framed)
 
     def test_context_omits_unrelated_files(self):
         bundle, claim, _ = fixture()
