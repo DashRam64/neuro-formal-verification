@@ -167,6 +167,29 @@ def right : Char := '"'
 
 
 class LeanAgentTests(unittest.IsolatedAsyncioTestCase):
+    async def test_proof_repairs_stop_after_two_model_rounds(self):
+        chat = SimpleNamespace(ask=AsyncMock(return_value=LLMResponse(
+            "```lean\nintro n\nrfl\n```", "test-model", 0)))
+        for refutation in (False, True):
+            with self.subTest(refutation=refutation):
+                chat.ask.reset_mock()
+                with patch.object(lean, "run_lean", return_value=checked()) as verifier:
+                    result = await lean_proof.prove(chat, MODEL, "f", refutation=refutation)
+                self.assertFalse(result.proved)
+                self.assertEqual(result.rounds, 2)
+                self.assertEqual(chat.ask.await_count, 2)
+                self.assertEqual(verifier.call_count, 3)
+
+    async def test_both_proof_agents_reject_excess_repairs_before_inference(self):
+        from nfv.agent import invariant_agent
+
+        chat = SimpleNamespace(ask=AsyncMock())
+        for prove in (lean_proof.prove, invariant_agent.prove):
+            with self.subTest(agent=prove.__module__):
+                with self.assertRaisesRegex(ValueError, "between 0 and 2"):
+                    await prove(chat, MODEL, "f", max_rounds=3)
+        chat.ask.assert_not_awaited()
+
     async def test_proof_search_keeps_model_frozen_and_checks_repairs(self):
         chat = SimpleNamespace(ask=AsyncMock(return_value=LLMResponse(
             "```lean\nintro n\nrfl\n```", "test-model", 0)))

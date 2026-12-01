@@ -163,7 +163,9 @@ def accepted(result):
 
 async def run_property(claim, bundle, chat, directory, limits, verifier=None):
     from .general import LANGUAGE_GUIDES, ToolFailure, json_answer, save
+    from nfv.shared.config import validate_proof_rounds
 
+    validate_proof_rounds(limits.proof_rounds)
     verifier = verifier or Lean(limits.verifier_timeout)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)

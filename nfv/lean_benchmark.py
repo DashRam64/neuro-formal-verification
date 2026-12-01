@@ -14,15 +14,16 @@ import subprocess
 import sys
 
 from nfv.metrics import ABSTAIN, CORRECT, INCORRECT, compute, render
+from nfv.shared.config import MAX_PROOF_ROUNDS, validate_proof_rounds
 
 PROFILES = {
     "standard": {
-        "attempts": 1, "max_syntax_rounds": 3, "max_proof_rounds": 5,
+        "attempts": 1, "max_syntax_rounds": 3, "max_proof_rounds": MAX_PROOF_ROUNDS,
         "verify_budget": 60, "verify_timeout": 120, "llm_timeout": 600,
         "concurrency": 4,
     },
     "extended": {
-        "attempts": 2, "max_syntax_rounds": 6, "max_proof_rounds": 12,
+        "attempts": 2, "max_syntax_rounds": 6, "max_proof_rounds": MAX_PROOF_ROUNDS,
         "verify_budget": 300, "verify_timeout": 120, "llm_timeout": 600,
         "concurrency": 4,
     },
@@ -92,6 +93,7 @@ def prepare(dataset: Path, out: Path, *, entries: int, phase: str,
 
 def evaluate(out: Path, *, resume: bool = False) -> int:
     config = json.loads((out / "config.json").read_text(encoding="utf-8"))
+    validate_proof_rounds(config["budgets"]["max_proof_rounds"])
     inputs = out / "inputs.json"
     if hashlib.sha256(inputs.read_bytes()).hexdigest() != config["inputs_sha256"]:
         raise ValueError("prepared inputs changed before evaluation")

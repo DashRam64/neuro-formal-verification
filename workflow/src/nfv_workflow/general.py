@@ -11,6 +11,7 @@ import re
 import time
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+from nfv.shared.config import MAX_PROOF_ROUNDS, validate_proof_rounds
 
 from . import read_prompt
 from .check import Dafny, accepted
@@ -81,7 +82,7 @@ def require_tool(result):
 @dataclass(frozen=True)
 class Limits:
     syntax_rounds: int = 6
-    proof_rounds: int = 10
+    proof_rounds: int = MAX_PROOF_ROUNDS
     verifier_timeout: int = 60
     model_timeout: int = 240
     entry_seconds: int = 1800
@@ -90,6 +91,7 @@ class Limits:
     def __post_init__(self):
         if type(self.minimize_assumptions) is not bool:
             raise ValueError("Assumption minimization must be a boolean")
+        # Retain historical evidence limits; live inference enforces the current cap.
         if not 0 <= self.syntax_rounds <= 20 or not 0 <= self.proof_rounds <= 30:
             raise ValueError("Repair limits must be syntax 0..20 and proof 0..30")
         if min(self.verifier_timeout, self.model_timeout, self.entry_seconds) <= 0:
@@ -185,6 +187,7 @@ def reachable(verifier, model, entry, directory):
 
 async def run_property(claim, bundle, chat, directory, limits, verifier):
     from nfv.agent import refute
+    validate_proof_rounds(limits.proof_rounds)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -490,6 +493,7 @@ async def run(bundle, properties, output, chat, limits=None, verifier=None, *, b
     if backend not in ("dafny", "lean"):
         raise Abstain("Review backend must be dafny or lean")
     limits = limits or Limits()
+    validate_proof_rounds(limits.proof_rounds)
     if backend == "lean":
         limits = replace(limits, minimize_assumptions=False)
         from .lean_review import run_property as analyze

@@ -16,7 +16,7 @@ checks and the [reviewer guide](README.md) for results and limitations.
 | `NFV_MODEL` | Approved Copilot model ID; new-install default `claude-opus-5.5` |
 | `NFV_BACKEND` | `dafny` (default) or `lean`; selected verifier is installed automatically |
 | `NFV_SYNTAX_ROUNDS` | 6 repairs, maximum 20 |
-| `NFV_PROOF_ROUNDS` | 10 repairs, maximum 30 |
+| `NFV_PROOF_ROUNDS` | 2 repairs, maximum 2; initial verifier attempt excluded |
 | `NFV_VERIFIER_TIMEOUT` | 60 seconds per verifier call |
 | `NFV_PROPERTY_SECONDS` | 1800 seconds per property |
 | `NFV_SIMPLIFY_REFUTATIONS` | `true`; Dafny-only shorter checked-property follow-up |

@@ -215,7 +215,7 @@ Every draft and its diagnostics are retained. Once fully audited and
 type-correct the complete model is frozen. Proof repair will use a separate
 annotation-only JSON protocol: computation, original/negated goal, witness, and
 input/environment contracts are immutable. Budget defaults: six syntax repairs,
-ten proof repairs. The only final outcomes are refuted, verified, resources
+two proof repairs. The only final outcomes are refuted, verified, resources
 exhausted, type-check/audit failure; you do not decide them.
 Use ordinary developer language in explanations and source_notes. Never call a
 result a source-confirmed bug, and never describe the original source as executed.

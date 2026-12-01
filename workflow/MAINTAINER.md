@@ -87,7 +87,7 @@ nfv-workflow run --bundle .nfv-work\bundle.json --properties .nfv-work\propertie
 option overrides `NFV_BACKEND`, and an unset variable defaults to Dafny. Local Lean
 discovery uses `NFV_LEAN_PATH` or `PATH`; Actions installs the checksum-pinned
 toolchain automatically. Proof repair appends tactics to the whole frozen model;
-the ten-repair default is shared across verification, domain and witness/refutation
+the two-repair cap is shared across verification, domain and witness/refutation
 checks, with at most half allocated to the initial verification attempt.
 All Lean models and kernel/axiom diagnostics are retained in native `.lean` evidence.
 Optional shorter-property/candidate-fix searches remain Dafny-only.

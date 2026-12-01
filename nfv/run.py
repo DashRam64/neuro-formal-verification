@@ -42,6 +42,7 @@ from nfv.backends.registry import get as get_backend
 from nfv.metrics import ABSTAIN, CORRECT, INCORRECT, compute, render
 from nfv.shared.account import AccountError, detect_account
 from nfv.shared.copilot_client import CopilotChat, new_usage_scope
+from nfv.shared.config import MAX_PROOF_ROUNDS
 from nfv.shared.store import Store
 
 ROOT = Path(__file__).resolve().parent
@@ -1289,7 +1290,9 @@ def main() -> int:
     ap.add_argument("--unroll", type=int, default=10)
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--max-syntax-rounds", type=int, default=3)
-    ap.add_argument("--max-proof-rounds", type=int, default=5)
+    ap.add_argument("--max-proof-rounds", type=int, choices=range(MAX_PROOF_ROUNDS + 1),
+                    default=MAX_PROOF_ROUNDS,
+                    help="LLM proof repairs per stage, excluding the initial verifier attempt (0..2)")
     ap.add_argument("--attempts", type=int, default=1,
                     help="retry the WHOLE pipeline (translate -> verify -> repair -> "
                          "abduce) up to N times, stopping at the first proof. Provability "

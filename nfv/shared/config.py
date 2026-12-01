@@ -24,6 +24,13 @@ REPO_DIR = NFV_DIR.parent
 WORK_DIR = NFV_DIR / "work"
 RESULTS_DIR = NFV_DIR / "results"
 DATASET = REPO_DIR / "paper" / "data" / "nl2post_safe.json"
+MAX_PROOF_ROUNDS = 2
+
+
+def validate_proof_rounds(rounds: int) -> None:
+    if type(rounds) is not int or not 0 <= rounds <= MAX_PROOF_ROUNDS:
+        raise ValueError(f"Proof repair rounds must be between 0 and {MAX_PROOF_ROUNDS}")
+
 
 # Dafny 4.11 expects z3 4.12.1; listed first. Others are fallbacks.
 _Z3_PREFERRED = ("z3-4.12.1", "z3-4.13.4", "z3-4.11.2")

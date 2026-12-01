@@ -106,6 +106,17 @@ class LeanReviewTests(unittest.TestCase):
                                Limits(syntax_rounds=0, proof_rounds=rounds),
                                verifier or FakeLean(), backend="lean"))
 
+    def test_two_repairs_are_shared_across_verification_and_witness(self):
+        verifier = FakeLean(witness=False)
+        report = self.execute(
+            [self.draft, {"tactics": "simp [nfv_goal]"}, self.witness,
+             {"tactics": "simp [nfv_property]"}], verifier, rounds=2)
+        self.assertFalse(report["errors"], report)
+        self.assertFalse(report["findings"], report)
+        self.assertEqual(sum(goal == "nfv_goal" for goal, _ in verifier.operations), 2)
+        self.assertEqual(sum("¬ nfv_property" in goal for goal, _ in verifier.operations), 2)
+        self.assertEqual(len(verifier.operations), 5)
+
     def test_selects_backend_explicitly_without_environment_leaking_into_core_or_benchmarks(self):
         with patch.dict(os.environ, {"NFV_BACKEND": "lean"}):
             self.assertEqual(cli.review_backend(), "lean")

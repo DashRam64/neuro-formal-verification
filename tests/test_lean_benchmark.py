@@ -44,6 +44,22 @@ class LeanBenchmarkTests(unittest.TestCase):
         (self.out / "results.jsonl").write_text(
             "".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
 
+    def test_profiles_cap_new_repairs_without_rewriting_historical_scoring(self):
+        for profile in ("standard", "extended"):
+            out = self.root / profile
+            config = lean_benchmark.prepare(
+                self.dataset, out, entries=5, phase="both", model="test-model",
+                revision="a" * 40, profile=profile)
+            self.assertEqual(config["budgets"]["max_proof_rounds"], 2)
+            config["budgets"]["max_proof_rounds"] = 12
+            (out / "config.json").write_text(json.dumps(config), encoding="utf-8")
+            with patch.object(lean_benchmark.subprocess, "run") as process:
+                with self.assertRaisesRegex(ValueError, "between 0 and 2"):
+                    lean_benchmark.evaluate(out)
+                process.assert_not_called()
+            summary = lean_benchmark.summarize(out, succeeded=False)
+            self.assertEqual(summary["run"]["budgets"]["max_proof_rounds"], 12)
+
     def test_pilot_selection_is_fixed_and_identical_across_phases(self):
         original = self.dataset.read_bytes()
         verification = self.prepare()

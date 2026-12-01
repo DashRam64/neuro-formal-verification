@@ -113,12 +113,14 @@ deterministically selected reference/mutant pairs, or `phase=unbounded` /
 `phase=refute` for an isolated diagnostic stage. `both` runs the ordered
 **verify-first, then refute** pipeline against one frozen model per entry.
 The default `profile=standard` uses one translation attempt, three
-syntax rounds, five proof rounds and a 60-second cumulative verifier budget.
-`profile=extended` uses two attempts, six syntax rounds, twelve proof rounds and
+syntax rounds, two proof-repair rounds and a 60-second cumulative verifier budget.
+`profile=extended` uses two attempts, six syntax rounds, two proof-repair rounds and
 a 300-second verifier budget. In ordered mode, rounds/budgets apply per stage,
 and translation attempts stop after the first validated model. Both profiles default to concurrency four
 (dispatch input `concurrency=1` through `24`) and a 120-second per-check timeout.
 All budgets are frozen in the run configuration.
+Proof repair is capped at two model rounds for Lean and Dafny; the initial
+verifier attempt does not consume a repair round.
 `llm_timeout` bounds each model response (600 seconds by default, up to 3600);
 it is separate from Lean's cumulative verifier budget. A failed Lean entry
 leaves the run unsuccessful without cancelling other entries. Saved, validated

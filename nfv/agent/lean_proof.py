@@ -10,6 +10,7 @@ from nfv.agent.invariant_agent import ProofResult
 from nfv.agent.translate import extract_code
 from nfv.backends import lean
 from nfv.backends.dafny import Outcome
+from nfv.shared.config import MAX_PROOF_ROUNDS, validate_proof_rounds
 from nfv.shared.copilot_client import CopilotChat
 
 SYSTEM = """\
@@ -40,10 +41,11 @@ install_proof = lean.install_proof
 
 async def prove(
     chat: CopilotChat, frozen_model: str, entry_point: str, *,
-    refutation: bool = False, max_rounds: int = 5,
+    refutation: bool = False, max_rounds: int = MAX_PROOF_ROUNDS,
     timeout: float = 600.0, verify_budget_s: float = 60.0,
     verify_timeout: float = 120.0,
 ) -> ProofResult:
+    validate_proof_rounds(max_rounds)
     report = lean.check_model(frozen_model, entry_point)
     if not report.ok:
         return ProofResult(False, frozen_model, 0,

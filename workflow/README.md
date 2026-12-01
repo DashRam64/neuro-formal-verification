@@ -37,6 +37,12 @@ contracts, allowing bounded draft repairs before freezing. It then tries
 verification first, followed, if needed, by witnessed refutation on the same
 frozen model.
 
+Proof repair is capped at two model rounds for either backend, excluding initial
+verifier attempts. Lean shares this allowance across verification, input-domain
+and witness/refutation checks; core benchmark profiles allow two rounds per stage.
+Syntax-repair limits are separate and unchanged. Historical benchmark evidence
+retains its original budgets.
+
 Translation uses a bare-JSON stage protocol and canonical Dafny declaration
 layout. Input domains must be justified by captured source/specifications and
 disclosed, not inferred from desired proof outcomes. Frozen proof repairs return
