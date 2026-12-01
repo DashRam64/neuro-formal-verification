@@ -149,10 +149,10 @@ Set **`NFV_BENCH_ENABLED=true`** to opt in. Both scheduled and manual sweeps
 require it. The schedules are **08:17 UTC daily** (`gpt-5.6-sol`),
 **09:17 UTC daily** (`gpt-6.2-sol`) and **10:17 UTC daily**
 (`claude-opus-5.5`); each evaluates all 206 entries. Dispatch defaults to
-`gpt-5.6-sol` and all 206 entries. A billable five-entry random pilot uses:
+`claude-opus-5.5` and all 206 entries. A billable five-entry random pilot uses:
 
 ```text
-gh workflow run nfv-micro-bench.yml --ref dev -f entries=5 -f model=gpt-5.6-sol --repo OWNER/REPO
+gh workflow run nfv-micro-bench.yml --ref dev -f entries=5 -f model=claude-opus-5.5 --repo OWNER/REPO
 ```
 
 For model comparisons, pass the same `-f sample_seed=IDENTIFIER` with `entries=5`
@@ -219,6 +219,13 @@ dashboard snapshots as new comments. Read its **newest snapshot comment**, not
 the original post, for the latest completed full run and recent runs, with metrics,
 AIC, model, UTC date, exact NFV commit and evidence links.
 Pin the Discussion manually through GitHub's Discussion menu.
+
+Dashboard and site tables expose the backend separately from the inference model;
+legacy records without a backend field are Dafny. An Actions publisher can append
+a refreshed snapshot from existing archives with
+`python -m nfv_workflow.benchmark dashboard --repository OWNER/REPO`.
+This does not rerun inference, modify historical comments or admit Lean to the
+native-Dafny leaderboard.
 Pilots, partial/failed scored sweeps and historical backfills cannot displace
 newer completed full runs. Failures before preparation remain in Actions.
 

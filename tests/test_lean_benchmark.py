@@ -87,6 +87,7 @@ class LeanBenchmarkTests(unittest.TestCase):
         self.assertTrue(summary["completed"])
         self.assertEqual(summary["run"]["phase"], "refute")
         self.assertEqual(summary["decisive"], 5)
+        self.assertIn("| lean | test-model | refute |", (self.out / "report.md").read_text())
         self.assertEqual(summary["not_evaluated"], 0)
         self.assertEqual(summary["matrix"]["incorrect"]["incorrect"], 1)
         self.assertEqual(summary["matrix"]["correct"]["incorrect"], 4)

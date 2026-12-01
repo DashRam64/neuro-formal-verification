@@ -189,6 +189,8 @@ def summarize(out: Path, *, succeeded: bool) -> dict:
     report = (
         f"# Lean micro-benchmark: {config['phase']}\n\n"
         f"**{state}: {len(records)}/{len(expected)} entries evaluated.**\n\n"
+        "| Backend | Model | Phase |\n|---|---|---|\n"
+        f"| lean | {config['model']} | {config['phase']} |\n\n"
         "Scores include unevaluated entries as abstentions. " + protocol +
         "Results are model-conditional and dataset labels are not proved facts.\n\n"
         "```text\n" + render(metrics, title="Lean micro-benchmark",

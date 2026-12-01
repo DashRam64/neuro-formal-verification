@@ -18,7 +18,7 @@ on:
         description: Inference model (scheduled runs evaluate all three daily)
         type: choice
         options: ["gpt-5.6-sol", "gpt-6.2-sol", "claude-opus-5.5"]
-        default: "gpt-5.6-sol"
+        default: "claude-opus-5.5"
       sample_seed:
         description: Repeatable label-blind five-entry pilot sample (empty uses fresh randomness)
         type: string

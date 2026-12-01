@@ -148,7 +148,7 @@ def render_site(data):
 
     def table(rows, ranked=False):
         headers = (["Rank"] if ranked else []) + [
-            "Date (UTC) / statistics", "Tool / backend / model", "NFV commit / budgets", "Status",
+            "Date (UTC) / statistics", "Tool / model", "Backend", "NFV commit / budgets", "Status",
             "F1", "Recall (agreement)", "Precision (decisive accuracy)",
             "Coverage", "Wall time", "Est. cost (USD)", "Run / evidence"]
         body = []
@@ -159,7 +159,7 @@ def render_site(data):
             revision = sha(run["release_sha"])
             cells = ([str(index)] if ranked else []) + [
                 link(row["statistics_url"], bench.utc_date(row["publication_run_created_at"]).strftime("%Y-%m-%d %H:%M")),
-                escape(row["tool"].upper() + " / " + row["backend"] + " / " + run["model"]),
+                escape(row["tool"].upper() + " / " + run["model"]), escape(row["backend"]),
                 link(home + "/commit/" + revision, revision[:10])
                 + f"<details><summary>Budgets</summary><pre>{limits}</pre></details>",
                 "Complete" if row["completed"] else "PARTIAL / failed",

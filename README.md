@@ -98,7 +98,8 @@ The paper's retained results and the Dafny-only nightly benchmark are unchanged.
 
 The **NFV manual Lean micro-benchmark** workflow runs only on manual dispatch.
 It uses the selected NFV revision, checksum-pinned Lean 4.19.0, the repository's
-`NFV_MODEL` and `COPILOT_GITHUB_TOKEN` for personal-credit inference. Source
+selected model (`claude-opus-5.5` by default) and the repository's
+`COPILOT_GITHUB_TOKEN` for personal-credit inference. Source
 checkout uses the job-scoped Actions token. No inference runs on pushes or PRs.
 
 After the workflow is merged to the repository's default branch (`dev`):

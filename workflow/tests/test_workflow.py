@@ -1123,6 +1123,8 @@ class TemplateTests(unittest.TestCase):
         self.assertIn("ref: ${{ github.sha }}", source)
         self.assertIn("persist-credentials: false", source)
         self.assertIn("nfv.lean_benchmark evaluate", source)
+        self.assertIn('default: "claude-opus-5.5"', source)
+        self.assertIn("NFV_MODEL: ${{ inputs.model }}", source)
         self.assertIn('--profile "$NFV_PROFILE"', source)
         self.assertIn("Both verifies first, then refutes using the same frozen model", source)
         self.assertIn("NFV_PHASE: ${{ inputs.phase }}", source)

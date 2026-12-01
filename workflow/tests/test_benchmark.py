@@ -830,6 +830,7 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(len(api.mutations), writes)
         self.assertEqual((api.discussions, api.comments), original)
         self.assertEqual(len(api.comments["discussion-2"]), 1)
+
         self.assertTrue(all("updateDiscussion" not in query for query, _ in api.mutations))
         self.assertIn("PARTIAL sweep", api.comments["discussion-1"][0]["body"])
         saved = benchmark.saved_statistics(api.comments["discussion-1"][0], REPO)
@@ -845,6 +846,24 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn("No completed full run", dashboard)
         self.assertIn(f"[{RELEASE[:10]}](https://github.com/{REPO}/commit/{RELEASE})", dashboard)
         self.assertIn("NFV SHA", dashboard)
+        self.assertIn("| Model | Backend | NFV SHA |", dashboard)
+        self.assertIn("| test-model | dafny |", dashboard)
+
+    def test_dashboard_refresh_appends_backend_column_without_inference_or_changing_archives(self):
+        summary = benchmark.summarize(self.prepared, self.evidence, self.directory / "stats")
+        summary["run"].pop("backend", None)
+        api = PublicationAPI()
+        benchmark.publish(summary, api, REPO, "General")
+        archives = copy.deepcopy(api.comments["discussion-1"])
+        original = api.comments["discussion-2"][0]["body"]
+        with patch.object(benchmark, "audit", side_effect=AssertionError("No inference")):
+            url = benchmark.refresh_dashboard(api, REPO)
+            self.assertEqual(benchmark.refresh_dashboard(api, REPO), url)
+        self.assertEqual(api.comments["discussion-1"], archives)
+        self.assertEqual(api.comments["discussion-2"][0]["body"], original)
+        self.assertEqual(len(api.comments["discussion-2"]), 2)
+        self.assertIn("| Model | Backend | NFV SHA |", api.dashboard_body())
+        self.assertIn("| test-model | dafny |", api.dashboard_body())
 
     def test_dashboard_precision_matches_archived_decisive_accuracy(self):
         summary = benchmark.summarize(self.prepared, self.evidence, self.directory / "stats")

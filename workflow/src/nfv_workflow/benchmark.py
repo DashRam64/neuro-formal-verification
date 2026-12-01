@@ -448,7 +448,8 @@ def render(summary):
              "# nfv-micro-bench " + ("five-entry pilot" if total == 5 else "nightly") + " statistics", "",
              f"**Complete {kind}.**" if summary["completed"] else f"**PARTIAL {kind}; operational failures or unevaluated entries remain.**",
              f"Evaluated **{summary['evaluated']}/{total}** entries. [Run and evidence artifacts]({url}).", "",
-             f"NFV `{text(run['release_sha'])}`; model `{text(run['model'])}`; personal PAT billing.",
+             f"NFV `{text(run['release_sha'])}`; backend `{text(run.get('backend', 'dafny'))}`; "
+             f"model `{text(run['model'])}`; personal PAT billing.",
              f"Dataset SHA-256: `{text(run['dataset_sha256'])}`.",
              f"Started: {text(run['started_at'])}; finished: {text(summary['finished_at'])}.", "",
              f"Elapsed wall time, including worker queueing: **{summary['elapsed_seconds']:.0f} seconds**.", "",
@@ -677,11 +678,12 @@ def dashboard_body(repo, records, archives, legacy):
                 + percentage(precision)
                 + f" | {summary['coverage']:.2%} | "
                 + ("unavailable" if aic is None else f"{aic:.5f}")
-                + f" | {text(run['model'])} | [{revision[:10]}](https://github.com/{repo}/commit/{revision})"
+                + f" | {text(run['model'])} | {text(run.get('backend', 'dafny'))}"
+                + f" | [{revision[:10]}](https://github.com/{repo}/commit/{revision})"
                 + f" | [Run / evidence](https://github.com/{repo}/actions/runs/{run['run_id']}) |")
 
-    header = ["| Date (UTC) / statistics | Status (entries) | Accuracy | Precision | Coverage | AIC | Model | NFV SHA | Evidence |",
-              "|---|---|---:|---:|---:|---:|---|---|---|"]
+    header = ["| Date (UTC) / statistics | Status (entries) | Accuracy | Precision | Coverage | AIC | Model | Backend | NFV SHA | Evidence |",
+              "|---|---|---:|---:|---:|---:|---|---|---|---|"]
     lines += ["## Latest completed full run", ""]
     lines += header + [row(complete[0])] if complete else ["No completed full run has been archived yet."]
     lines += ["", "## Recent runs", "", *header]
@@ -814,6 +816,19 @@ def publish(summary, api, repo, category):
     return dashboard["url"]
 
 
+def refresh_dashboard(api, repo):
+    repo = repository(repo)
+    discussions, archives, records, _, legacy = archived_statistics(api, repo)
+    dashboard = marked_item(discussions, f"<!-- nfv-benchmark-dashboard:{repo} -->")
+    if dashboard is None:
+        raise Abstain("No benchmark dashboard exists to refresh")
+    body = dashboard_body(repo, records, archives, legacy)
+    marker = f"<!-- nfv-benchmark-dashboard-refresh:{repo}:{digest(body)} -->"
+    if marked_item(discussion_comments(api, dashboard["id"]), marker) is None:
+        append_comment(api, dashboard["id"], marker + "\n" + body)
+    return dashboard["url"]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -841,6 +856,8 @@ def main(argv=None):
     p = commands.add_parser("card", help="Render archived statistics without inference or publication")
     p.add_argument("--repository", required=True)
     p.add_argument("--out", required=True)
+    p = commands.add_parser("dashboard", help="Append an updated dashboard from saved statistics; no inference")
+    p.add_argument("--repository", required=True)
     p = commands.add_parser("site", help="Build the leaderboard and card from archived statistics")
     p.add_argument("--repository", required=True)
     p.add_argument("--dataset", required=True)
@@ -876,6 +893,8 @@ def main(argv=None):
             print(json.dumps(summary["ai_credits"]))
         elif args.command == "card":
             benchmark_card(GitHub(), args.repository, args.out)
+        elif args.command == "dashboard":
+            print(refresh_dashboard(GitHub(), args.repository))
         elif args.command == "site":
             from .leaderboard import build_site
             build_site(GitHub(), args.repository, args.dataset, args.out)

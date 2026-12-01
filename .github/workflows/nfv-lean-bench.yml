@@ -6,6 +6,10 @@ name: NFV manual Lean micro-benchmark
 on:
   workflow_dispatch:
     inputs:
+      model:
+        description: Approved inference model
+        type: string
+        default: "claude-opus-5.5"
       entries:
         description: Entries per phase (10 selects five reference/mutant pairs)
         type: choice
@@ -43,7 +47,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 360
     env:
-      NFV_MODEL: ${{ vars.NFV_MODEL }}
+      NFV_MODEL: ${{ inputs.model }}
       NFV_PHASE: ${{ inputs.phase }}
       NFV_ENTRIES: ${{ inputs.entries }}
       NFV_PROFILE: ${{ inputs.profile }}
