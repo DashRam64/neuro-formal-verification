@@ -55,88 +55,23 @@ of correctness.
 Verification likewise applies to the translated model under its assumptions,
 not automatically to the source code.
 
-## Lean backend
+## Verification backends
 
-The core runner supports **Lean 4** alongside Dafny and CBMC. Install Lean
-(4.19.0 is tested), put `lean` on `PATH`, or set `NFV_LEAN_PATH` to its executable.
-Install the core inference dependency with `python -m pip install ".[inference]"`,
-then materialize the benchmark sources with `python -m paper.prepare`.
+The PR reviewer supports **Dafny (default)** and **Lean**. Choose either during
+[setup](workflow/ONBOARDING.md) or through the repository variable `NFV_BACKEND`;
+the installed workflow provisions the selected verifier automatically.
 
-These commands make billable model calls; use an approved model and fresh
-output files:
+| Backend | Verifier | Proof checking |
+|---|---|---|
+| `dafny` (default) | Dafny 4.11.0 / Z3 4.12.1 | SMT-based verification |
+| `lean` | Lean 4.19.0 / bundled Std | Kernel-checked proofs with axiom inspection |
 
-```text
-python -m nfv.run --backend lean --phase both --model MODEL --limit 1 --out paper/new-results/lean-review.jsonl --no-log
-python -m nfv.run --backend lean --phase unbounded --model MODEL --limit 1 --out paper/new-results/lean-verify.jsonl --no-log
-python -m nfv.run --backend lean --phase refute --model MODEL --limit 1 --out paper/new-results/lean-refute.jsonl --no-log
-```
-
-Translation produces provenance-tagged Lean definitions and a single whole
-`nfv_goal : Prop`, without proof placeholders. Proof search appends a separate
-theorem to the frozen model, proving either `nfv_goal` or `Not nfv_goal`.
-The latter establishes a model refutation, not a source execution trace.
-Lean kernel checking and proof-axiom inspection determine acceptance; `sorry`,
-extra axioms, unsafe/partial definitions and `native_decide` are rejected.
-Only bundled `Std` imports and its standard logical axioms are supported, not
-Mathlib or custom elaborators. Models that cannot faithfully express source
-semantics or termination remain unresolved; failed proofs abstain.
-
-`--phase both` (the default) verifies the complete property first and refutes it
-only if verification is inconclusive, using the same frozen model. Once a model
-is validated, neither proof failure nor refutation failure redraws it. Each
-stage receives the configured proof rounds and verifier budget; both transcripts
-are retained. `unbounded` and `refute` run isolated diagnostic stages.
-
-Lean has no bounded mode, precondition rescue, abduction or oracle-witness
-ablation. `--attempts`, syntax/proof rounds and verifier budgets bound search.
-Results retain the frozen model, final proof and diagnostics in `model_lean`,
-`final_lean` and their transcripts. For PR code review, select Dafny (default)
-or Lean using `NFV_BACKEND`; see the [reviewer guide](workflow/README.md#choose-a-review-backend).
-The paper's retained results are unchanged. The nightly PR-reviewer benchmark
-also supports Dafny (default) or Lean, independently of these core-runner experiments.
-
-### Manual GitHub Actions benchmark
-
-The **NFV manual Lean micro-benchmark** workflow runs only on manual dispatch.
-It uses the selected NFV revision, checksum-pinned Lean 4.19.0, the repository's
-selected model (`claude-opus-5.5` by default) and the repository's
-`COPILOT_GITHUB_TOKEN` for personal-credit inference. Source
-checkout uses the job-scoped Actions token. No inference runs on pushes or PRs.
-
-After the workflow is merged to the repository's default branch (`dev`):
-
-```text
-gh workflow run nfv-lean-bench.yml --repo microsoft/neuro-formal-verification --ref dev -f entries=206 -f phase=both
-```
-
-Choose `entries=5` for a deterministic random pilot, `entries=10` for five
-deterministically selected reference/mutant pairs, or `phase=unbounded` /
-`phase=refute` for an isolated diagnostic stage. `both` runs the ordered
-**verify-first, then refute** pipeline against one frozen model per entry.
-The default `profile=standard` uses one translation attempt, three
-syntax rounds, two proof-repair rounds and a 60-second cumulative verifier budget.
-`profile=extended` uses two attempts, six syntax rounds, two proof-repair rounds and
-a 300-second verifier budget. In ordered mode, rounds/budgets apply per stage,
-and translation attempts stop after the first validated model. Both profiles default to concurrency four
-(dispatch input `concurrency=1` through `24`) and a 120-second per-check timeout.
-All budgets are frozen in the run configuration.
-Proof repair is capped at two model rounds for Lean and Dafny; the initial
-verifier attempt does not consume a repair round.
-`llm_timeout` bounds each model response (600 seconds by default, up to 3600);
-it is separate from Lean's cumulative verifier budget. A failed Lean entry
-leaves the run unsuccessful without cancelling other entries. Saved, validated
-JSONL evidence can be continued with `nfv.lean_benchmark evaluate --resume`;
-completed entries are not re-evaluated.
-Dispatching spends inference credits; there is no monetary cap.
-
-Per-phase artifacts retain the selected inputs, model/revision and dataset
-checksums, Lean version, dataset license notices, raw JSONL proof evidence,
-usage logs, `summary.json` and `report.md` for 30 days. Scores also appear in the
-Actions summary. Partial runs stay unsuccessful and count unevaluated
-entries as abstentions in the full selected denominator. Nothing is published
-to the Dafny benchmark dashboard, and no schedule or repository settings change.
-Development measurements and full saved proof transcripts are retained under
-[`benchmarks/lean`](benchmarks/lean).
+Both verify the complete property first, then try witnessed refutation on the
+same frozen model if verification is inconclusive. Neither silently falls back
+to the other or treats proof failure as correctness. See the
+[reviewer guide](workflow/README.md#choose-a-review-backend) for capabilities and
+limitations. For research reproduction with the core runner, see the
+[paper artifact](paper/README.md).
 
 ## Citation
 

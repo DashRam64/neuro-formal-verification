@@ -22,6 +22,29 @@ Results concern translated models under stated assumptions. Findings are
 **conditional MODEL refutations, not confirmed source bugs**; failure to refute
 does not establish correctness.
 
+## Choose a review backend
+
+Set repository variable **`NFV_BACKEND`** to `dafny` (default when unset) or
+`lean`. The installed workflow provisions the selected pinned verifier; neither
+choice requires workflow edits or additional inference credentials.
+Both use the same model and billing configuration. See
+[onboarding](ONBOARDING.md) and [configuration](REFERENCE.md).
+
+| Backend | Verifier | Proof repair | Optional refutation follow-ups |
+|---|---|---|---|
+| `dafny` (default) | Dafny 4.11.0 / Z3 4.12.1 | Annotation insertions | Checked simplification and model-checked candidate fixes |
+| `lean` | Lean 4.19.0 / bundled Std | Tactics, with kernel/axiom checks | Not available; assumptions stay frozen |
+
+Both verify the **complete property first**, then try witnessed refutation on
+the **same frozen model**. Verification requires an input-domain check;
+refutation requires a feasible, violating concrete counterexample. Native models,
+proofs and diagnostics are retained as evidence. Rendering and presentation
+refresh never rerun proofs. Neither backend silently falls back to the other.
+
+Unsupported source semantics produce model-validation failures, not silently
+narrowed input domains. The prototype does not guarantee equal coverage or
+proof-search success across backends; see [backend constraints](REFERENCE.md#backend-constraints).
+
 ## Paper algorithm vs. workflow
 
 The [paper's evaluated algorithm](https://arxiv.org/html/2608.21516#S3) starts
@@ -38,15 +61,15 @@ verification first, followed, if needed, by witnessed refutation on the same
 frozen model.
 
 Proof repair is capped at two model rounds for either backend, excluding initial
-verifier attempts. Lean shares this allowance across verification, input-domain
-and witness/refutation checks; core benchmark profiles allow two rounds per stage.
-Syntax-repair limits are separate and unchanged. Historical benchmark evidence
-retains its original budgets.
+verifier attempts. Dafny uses annotation repairs for refutation after automatic
+verification; Lean shares its allowance across verification, input-domain and
+witness/refutation checks. Syntax-repair limits are separate.
 
-Translation uses a bare-JSON stage protocol and canonical Dafny declaration
-layout. Input domains must be justified by captured source/specifications and
+Translation uses a bare-JSON stage protocol and backend-specific formal models.
+Input domains must be justified by captured source/specifications and
 disclosed, not inferred from desired proof outcomes. Frozen proof repairs return
-only annotation insertions; they cannot change computation or contracts.
+only Dafny annotation insertions or Lean tactics; neither can change computation
+or contracts.
 
 For Dafny refutations, it tries to **minimize the failure condition** by removing
 dispensable assumptions with rechecks and seeking a shorter, separately proved
@@ -70,7 +93,8 @@ flowchart LR
     Checks --> Refuted["refuted<br/>Model counterexample accepted"]
     Checks --> Unresolved["resources exhausted<br/>or type-check/model-validation failure"]
     Verified --> Report["One PR comment<br/>+ retained evidence"]
-    Refuted --> Followups["Optional checked simplification<br/>+ model-checked candidate fix"]
+    Refuted --> Report
+    Refuted --> Followups["Optional Dafny follow-ups:<br/>checked simplification + candidate fix"]
     Followups --> Report
     Unresolved --> Report
     classDef proved fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20
@@ -135,50 +159,4 @@ not add them to older branches.
 [configuration reference](REFERENCE.md).
 For expired tokens and other common problems, see the [FAQ](FAQ.md).
 
-Maintainers: see the [maintenance and local CLI guide](MAINTAINER.md).
-The independent [micro-benchmark](MAINTAINER.md#nightly-nfv-micro-bench) does not
-run in client repositories; its Discussion dashboard receives append-only
-snapshot comments. Its [leaderboard and README statistics card](MAINTAINER.md#leaderboard-and-readme-statistics-card-github-pages)
-refresh from persistent archives after each nightly Actions run, without per-run
-commits or additional inference. New-tool submissions are not currently open;
-see [scoring and integration constraints](../paper/LEADERBOARD.md).
-
-The separate [manual Lean micro-benchmark](../README.md#manual-github-actions-benchmark)
-evaluates the core Lean backend with verification first, then refutation using
-the same frozen model. Isolated verification/refutation stages remain available.
-Its standard and extended search profiles record their exact budgets in each
-run's configuration; pilots use the same cases across profiles, with a ten-entry
-paired option for balanced reference/mutant comparisons.
-It does not change the nightly benchmark dashboard.
-
-## Choose a review backend
-
-Set repository variable **`NFV_BACKEND=lean`** to use Lean, or `dafny` to use
-Dafny. Unset means Dafny. The installed reviewer automatically provisions the
-selected pinned verifier; no workflow edits or additional inference credentials
-are needed. See [configuration](REFERENCE.md) and [onboarding](ONBOARDING.md).
-
-Dafny 4.11.0 / Z3 4.12.1 uses SMT-based automation, annotation-only proof repair,
-assumption minimization and optional checked simplification/candidate-fix searches.
-Lean 4.19.0 uses bundled Std and kernel-checked tactic proofs, with axiom inspection;
-no Mathlib, `sorry`, extra axioms, unsafe/partial definitions or native evaluation.
-Both verify first, then try refutation on the **same frozen complete model**.
-Neither falls back to the other backend or treats proof failure as correctness.
-
-Lean verification also proves a nonempty input domain. Refutation proves the
-negation of the complete goal and separately checks that the displayed concrete
-input satisfies the frozen domain and violates the whole property. Its evidence
-retains native `.lean` models, proofs, diagnostics and hashes; report rendering
-and presentation refresh never rerun proofs. All assumptions stay frozen.
-Optional shorter-property and candidate-fix follow-ups are currently Dafny-only.
-
-The maintainer-only [nightly micro-benchmark](MAINTAINER.md#nightly-nfv-micro-bench)
-uses the same reviewer engine with either backend. Its dispatch `backend` input
-defaults to `dafny`; scheduled runs use `NFV_BENCH_BACKEND` (unset means `dafny`),
-independently of the PR reviewer's `NFV_BACKEND`.
-
-The Lean review value interface supports `Int`, `Nat`, `Bool` and lists of these.
-Source types, exceptional behavior and obligations must still be modeled faithfully:
-silently narrowing dynamic inputs or satisfying success properties only by matching
-exceptions is not valid. Unsupported semantics produce model-validation failures.
-This prototype does not guarantee equal coverage or proof-search success across backends.
+Maintainers: see the [maintenance, local CLI and benchmark guide](MAINTAINER.md).

@@ -296,6 +296,9 @@ the nightly benchmark selects either reviewer backend and defaults to Dafny.
   iteration or changelog wording. Call the workflow a prototype implementation.
   Use review/reviewer terminology for the workflow and model-validation/check
   terminology for its integrity gates.
+  Present Dafny and Lean together in user-facing READMEs, not as a Lean addendum.
+  Keep development-run logs in Actions artifacts or ignored local storage;
+  preserve the published paper artifact separately.
 - `.gitattributes` enforces LF; on Windows write files with `\n` newlines.
 - Run the relevant tests before pushing; update `workflow/README.md` and the
   workflow template tests (`TemplateTests`) when workflow behaviour changes.
