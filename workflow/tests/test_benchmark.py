@@ -445,6 +445,63 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn("Provider access denied", result["errors"][0])
         submit.assert_not_called()
 
+    def test_internal_verifier_crash_abstains_and_runs_next_case_without_retry(self):
+        case, native, _ = self.native_report()
+        translation = copy.deepcopy(native["findings"][0]["translation"])
+        later = {**case, "id": case["id"][:-1] + ("0" if case["id"][-1] != "0" else "1")}
+        payload = self.directory / "two-cases.json"
+        cli.save(payload, {"run": self.run_info, "shard": 0, "cases": [case, later]})
+        diagnostic = ("Unhandled exception. System.ArgumentException: Boogie program had 3 resolution errors:\n"
+                      "Microsoft.Dafny.SourceOrigin: undeclared identifier: _t#0#8")
+        class CrashedVerifier(ProofVerifier):
+            def resolve(self, source, directory):
+                return {"outcome": "tool_error", "exit_code": -6, "stderr": diagnostic}
+        chats = [Chat([translation]), Chat([{"abstain": "Next case reached translation"}])]
+        async def offline_provider(bundle, proposals, directory, model, limits, **kwargs):
+            return await run(bundle, proposals, directory, chats.pop(0), limits, CrashedVerifier())
+        output = self.directory / "worker"
+        with patch.dict(os.environ, self.environment, clear=True), \
+                patch.object(cli, "run_general", side_effect=offline_provider) as provider, \
+                redirect_stdout(io.StringIO()):
+            result = benchmark.run_cases(payload, output)
+        self.assertTrue(result["completed"])
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(provider.call_count, 2)
+        self.assertEqual([row["prediction"] for row in result["rows"]], ["abstain", "abstain"])
+        self.assertEqual(result["rows"][0]["failure_kind"], "verifier_crash")
+        self.assertIn("_t#0#8", result["rows"][0]["diagnostic"])
+        report = cli.load(output / case["id"] / "report.json")
+        self.assertTrue(report["completed"])
+        self.assertEqual(report["errors"], [])
+        self.assertEqual(report["findings"], [])
+        self.assertEqual(report["verified"], [])
+        self.assertEqual(report["failures"][0]["failure_kind"], "verifier_crash")
+
+    def test_full_sweep_retains_verifier_crash_as_visible_abstention(self):
+        for shard in range(self.run_info["shards"]):
+            self.write_shard(shard)
+        checkpoint = self.evidence / "shard-0" / "results.json"
+        result = cli.load(checkpoint)
+        row = result["rows"][0]
+        diagnostic = "Dafny internal verifier crash: retained details"
+        row.update(failure_kind="verifier_crash", diagnostic=diagnostic)
+        path = checkpoint.parent / row["id"] / "report.json"
+        report = cli.load(path)
+        report["properties"][0].update(failure_kind="verifier_crash", diagnostic=diagnostic)
+        report["failures"][0].update(failure_kind="verifier_crash", diagnostic=diagnostic)
+        cli.save(path, report)
+        cli.save(checkpoint, result)
+        summary = benchmark.summarize(self.prepared, self.evidence, self.directory / "summary")
+        self.assertTrue(summary["completed"])
+        self.assertEqual(summary["evaluated"], 206)
+        self.assertEqual(summary["predictions"]["abstain"], 206)
+        self.assertEqual(summary["decisive"], 0)
+        self.assertIn("Isolated verifier crashes: 1", benchmark.render(summary))
+        row["diagnostic"] = "changed diagnostic"
+        cli.save(checkpoint, result)
+        with self.assertRaisesRegex(Abstain, "native diagnostics"):
+            benchmark.summarize(self.prepared, self.evidence, self.directory / "tampered")
+
     @unittest.skipUnless(shutil.which("dafny"), "Requires real Dafny")
     def test_worker_malformed_proof_repair_abstains_and_runs_next_case(self):
         case, native, _ = self.native_report()

@@ -263,9 +263,12 @@ def run_cases(payload_path, output):
             result["errors"].append(f"{case['id']}: {exc}")
             save(target, result)
             raise
-        result["rows"].append({"id": case["id"], "prediction": label,
-                               "status": report["properties"][0]["status"],
-                               "elapsed_seconds": time.monotonic() - started})
+        entry = report["properties"][0]
+        row = {"id": case["id"], "prediction": label, "status": entry["status"],
+               "elapsed_seconds": time.monotonic() - started}
+        if entry.get("failure_kind") == "verifier_crash":
+            row.update(failure_kind="verifier_crash", diagnostic=entry["diagnostic"])
+        result["rows"].append(row)
         save(target, result)
         print(json.dumps({"event": "benchmark_case_completed", "id": case["id"],
                           "status": report["properties"][0]["status"]}), flush=True)
@@ -386,6 +389,11 @@ def summarize(prepared, evidence, output, workers_succeeded=True, usage_director
             label = prediction(report, inputs[key])
             if row["prediction"] != label or row["status"] != report["properties"][0]["status"]:
                 raise Abstain("Recorded prediction disagrees with native proof evidence")
+            for field in ("failure_kind", "diagnostic"):
+                if (row.get("failure_kind") == "verifier_crash"
+                        or report["properties"][0].get("failure_kind") == "verifier_crash"):
+                    if row.get(field) != report["properties"][0].get(field):
+                        raise Abstain("Recorded verifier crash disagrees with native diagnostics")
             rows[key] = {**expected[key], **row}
         assigned = {key for key, case in expected.items() if case["shard"] == shard}
         if result.get("completed") is not True or shard_ids != assigned:
@@ -426,6 +434,9 @@ def summarize(prepared, evidence, output, workers_succeeded=True, usage_director
                                   for field, value in usage.items()} if responses else None,
                "recorded_responses": responses,
                "errors": errors, "rows": list(rows.values())}
+    crashes = sum(row.get("failure_kind") == "verifier_crash" for row in rows.values())
+    if crashes:
+        summary["verifier_crashes"] = crashes
     if recovered:
         summary["recovered_shards"] = sorted(recovered)
     if usage_directory is not None:
@@ -469,6 +480,11 @@ def render(summary):
         lines += [f"Actions run created (UTC): {text(summary['publication_run_created_at'])}.", ""]
     if total == 5:
         lines += ["Five-entry pilot only; this is not a full-dataset accuracy estimate.", ""]
+    crashes = summary.get("verifier_crashes", 0)
+    if crashes:
+        lines += [f"**Isolated verifier crashes: {crashes}.** These entries count as abstentions, "
+                  "not proofs or refutations; their diagnostics remain in the native evidence. "
+                  "Other entries were allowed to continue.", ""]
     if summary.get("recovered_shards"):
         lines += [f"Recovered **{len(summary['recovered_shards'])} shard checkpoints** from backup agent artifacts "
                   "without rerunning inference; the same native evidence checks apply.", ""]

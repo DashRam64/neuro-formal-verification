@@ -72,9 +72,17 @@ class ToolFailure(RuntimeError):
     """Infrastructure failure, not a refutation or a syntax-repair opportunity."""
 
 
+class VerifierCrash(ToolFailure):
+    """An internal verifier exception isolated to the current model."""
+
+
 def require_tool(result):
     if result.get("outcome") == "tool_error":
         detail = result.get("stderr") or result.get("stdout") or f"exit code {result.get('exit_code')}"
+        if (re.search(r"Unhandled exception\.\s+System\.(?:ArgumentException|InvalidOperationException|"
+                      r"NullReferenceException):", str(detail))
+                and re.search(r"\bMicrosoft\.(?:Dafny|Boogie)\.", str(detail))):
+            raise VerifierCrash("Dafny internal verifier crash: " + str(detail)[:2000])
         raise ToolFailure("Dafny execution failed: " + str(detail)[:2000])
 
 
@@ -502,9 +510,11 @@ async def run(bundle, properties, output, chat, limits=None, verifier=None):
         except Exception as exc:
             entry["status"] = EXHAUSTED if isinstance(exc, (ResourcesExhausted, TimeoutError)) else INVALID
             entry["diagnostic"] = str(exc)[:3000]
-            if isinstance(exc, (ToolFailure, InferenceFailure)):
+            if isinstance(exc, (ToolFailure, InferenceFailure)) and not isinstance(exc, VerifierCrash):
                 report["errors"].append(str(exc))
             failure = {"id": claim["id"], "reason": entry["status"], "diagnostic": entry["diagnostic"]}
+            if isinstance(exc, VerifierCrash):
+                entry["failure_kind"] = failure["failure_kind"] = "verifier_crash"
             report["failures"].append(failure)
             save(output / claim["id"] / "failure.json", failure)
         finally:

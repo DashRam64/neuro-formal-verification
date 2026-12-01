@@ -289,6 +289,21 @@ class GeneralTests(unittest.TestCase):
         self.assertIn("Unrecognized command or argument", report["errors"][0])
         self.assertEqual(len(chat.prompts), 1)
 
+    def test_systemic_and_unrecognized_verifier_exceptions_remain_fatal(self):
+        for diagnostic in (
+                "Unhandled exception. System.OutOfMemoryException: Microsoft.Dafny.Verifier",
+                "Unhandled exception. System.IO.IOException: Microsoft.Boogie.Engine",
+                "Unhandled exception. System.ArgumentException: broken launcher configuration"):
+            with self.subTest(diagnostic=diagnostic):
+                bundle, claim, translation = fixture()
+                class Broken(FailingVerifier):
+                    def resolve(self, source, directory):
+                        return {"outcome": "tool_error", "stderr": diagnostic}
+                report = self.execute(bundle, claim, Chat([translation]), verifier=Broken())
+                self.assertFalse(report["completed"])
+                self.assertTrue(report["errors"])
+                self.assertNotIn("failure_kind", report["properties"][0])
+
     def test_proof_repair_cannot_replace_computation(self):
         bundle, claim, translation = fixture(invariant=False)
         chat = Chat([translation, {"model": translation["model"].replace("r := r + 1;", "r := n;")}])

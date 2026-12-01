@@ -410,6 +410,13 @@ run sequentially, using the nightly benchmark's label-blinded supplied
 properties, native acceptance revalidation and scoring. Labels are excluded
 from model requests. This is the PR-review benchmark, not the paper runner;
 context collection, minimization and optional fix follow-ups remain disabled.
+Recognized internal Dafny/Boogie argument, invalid-operation and null-reference
+exceptions are isolated to the current property: the entry records a
+model-validation failure and an abstention with `failure_kind: verifier_crash`,
+then the sweep continues without retrying that entry. Native diagnostics are
+retained and summaries show the crash count. These are not proofs or refutations.
+Missing tools, invalid invocation, inference/authentication failures, memory/I/O
+failures, unrecognized tool errors and corrupt evidence remain fatal.
 The local benchmark currently supports only `--backend dafny`; Lean selection
 fails explicitly because the frozen benchmark acceptance and scoring have not
 been integrated with the Lean reviewer. A Lean binary in the image is not
