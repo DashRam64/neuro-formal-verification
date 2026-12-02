@@ -99,7 +99,7 @@ steps:
       name: e4f30e13-agent
       path: ${{ runner.temp }}/probe-second
   - uses: actions/download-artifact@v8.0.1
-    if: inputs.protocol == 'completion-tokens'
+    if: inputs.protocol != 'sdk'
     with:
       github-token: ${{ github.token }}
       run-id: 46849958112
@@ -116,7 +116,7 @@ steps:
       wire=()
       case "$PROTOCOL" in
         sdk) ;;
-        completion-tokens) wire=(--wire-from "$RUNNER_TEMP/probe-wire") ;;
+        completion-tokens|anthropic) wire=(--wire-from "$RUNNER_TEMP/probe-wire") ;;
         *) echo "::error::Unsupported diagnostic protocol"; exit 1 ;;
       esac
       caps="$(python -m nfv_workflow.output_probe prepare \
@@ -155,3 +155,5 @@ These are diagnostic calls, not benchmark entries or accepted review outcomes.
 They do not change saved reports, predictions, budgets or leaderboard data.
 The completion-token variant replays the preceding first-turn wire bodies,
 changing only `max_tokens` to `max_completion_tokens`, without SDK continuation.
+The native Anthropic variant preserves the saved system and user content,
+requesting adaptive thinking at medium effort through `/v1/messages`.

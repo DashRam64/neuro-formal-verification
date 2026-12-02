@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 from copilot.generated.session_events import SessionEventType
 
 from nfv_workflow.github import Abstain
-from nfv_workflow.output_probe import replay, replay_completion_tokens, saved_request, validate_options
+from nfv_workflow.output_probe import replay, replay_http, saved_request, validate_options
 
 
 class OutputProbeTests(unittest.TestCase):
@@ -88,12 +88,39 @@ class OutputProbeTests(unittest.TestCase):
         with patch("nfv_workflow.output_probe.awf_provider", return_value={
                 "base_url": "http://api-proxy:10002", "api_key": "placeholder"}), \
                 patch("urllib.request.urlopen", return_value=response) as send:
-            result = replay_completion_tokens(request, 32000, 600)
+            result = replay_http(request, 32000, 600)
         send.assert_called_once()
         sent = json.loads(send.call_args.args[0].data)
         self.assertEqual(sent, {key: value for key, value in body.items() if key != "max_tokens"}
                          | {"max_completion_tokens": 32000})
         self.assertEqual(body["max_tokens"], 32000)
+        self.assertEqual(result["response"], '{"unproved":"bounded"}')
+        self.assertIsNone(result["error"])
+
+    def test_native_probe_preserves_visible_prompts_effort_and_ignores_thinking_blocks(self):
+        body = {"model": "claude-opus-5.5", "messages": [
+            {"role": "system", "content": "system"}, {"role": "user", "content": "prompt"}],
+                "max_tokens": 32000, "reasoning_effort": "medium"}
+        request = {"session_id": "original", "system_sha256": "system-hash",
+                   "prompt_sha256": "prompt-hash", "wire_sha256": "wire-hash", "wire_request": body}
+        class Response(io.StringIO):
+            status = 200
+        response = Response(json.dumps({"content": [
+            {"type": "thinking", "thinking": "not a visible answer"},
+            {"type": "text", "text": '{"unproved":"bounded"}'}],
+                                        "stop_reason": "end_turn", "usage": {"output_tokens": 400}}))
+        with patch("nfv_workflow.output_probe.awf_provider", return_value={
+                "base_url": "http://api-proxy:10002", "api_key": "placeholder"}), \
+                patch("urllib.request.urlopen", return_value=response) as send:
+            result = replay_http(request, 32000, 600, "anthropic")
+        send.assert_called_once()
+        sent = json.loads(send.call_args.args[0].data)
+        self.assertEqual(send.call_args.args[0].full_url, "http://api-proxy:10002/v1/messages")
+        self.assertEqual(sent["system"], "system")
+        self.assertEqual(sent["messages"], body["messages"][1:])
+        self.assertEqual(sent["max_tokens"], 32000)
+        self.assertEqual(sent["output_config"], {"effort": "medium"})
+        self.assertEqual(sent["thinking"], {"type": "adaptive"})
         self.assertEqual(result["response"], '{"unproved":"bounded"}')
         self.assertIsNone(result["error"])
 

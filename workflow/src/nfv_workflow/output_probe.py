@@ -108,19 +108,30 @@ def add_wire_requests(payload, directory):
             json.dumps(matches[0], sort_keys=True).encode()).hexdigest()
 
 
-def replay_completion_tokens(request, cap, timeout):
+def replay_http(request, cap, timeout, protocol="completion-tokens"):
     body = dict(request["wire_request"])
     if "max_completion_tokens" in body:
         raise Abstain("Wire control unexpectedly already has max_completion_tokens")
-    del body["max_tokens"]
-    body["max_completion_tokens"] = cap
+    if protocol == "completion-tokens":
+        del body["max_tokens"]
+        body["max_completion_tokens"] = cap
+    elif protocol == "anthropic":
+        body = {"model": body["model"], "system": body["messages"][0]["content"],
+                "messages": body["messages"][1:], "max_tokens": cap, "stream": False,
+                "thinking": {"type": "adaptive"},
+                "output_config": {"effort": body["reasoning_effort"]}}
+    else:
+        raise Abstain("Unsupported HTTP probe protocol")
     provider = awf_provider()
-    url = provider["base_url"].rstrip("/") + "/chat/completions"
+    url = provider["base_url"].rstrip("/") + (
+        "/v1/messages" if protocol == "anthropic" else "/chat/completions")
     headers = {"Content-Type": "application/json", "Authorization": "Bearer " + provider["api_key"],
                "X-Initiator": "user"}
+    if protocol == "anthropic":
+        headers["anthropic-version"] = "2023-06-01"
     started = time.monotonic()
     result = {"session_id": request["session_id"], "max_output_tokens": cap,
-              "protocol": "completion-tokens", "reasoning_effort": "medium",
+              "protocol": protocol, "reasoning_effort": "medium",
               "timeout_seconds": timeout, "system_sha256": request["system_sha256"],
               "prompt_sha256": request["prompt_sha256"], "wire_sha256": request["wire_sha256"],
               "usage_events": [], "error": None, "response": ""}
@@ -128,12 +139,19 @@ def replay_completion_tokens(request, cap, timeout):
         with urllib.request.urlopen(urllib.request.Request(
                 url, data=json.dumps(body).encode(), headers=headers), timeout=timeout) as response:
             data = json.load(response)
-            choices = data.get("choices", [])
             result["http_status"] = response.status
-            result["choice_count"] = len(choices)
-            result["finish_reasons"] = [choice.get("finish_reason") for choice in choices]
-            result["response"] = "\n".join(choice.get("message", {}).get("content") or ""
-                                           for choice in choices).strip()
+            if protocol == "anthropic":
+                blocks = data.get("content", [])
+                result["text_blocks"] = sum(block["type"] == "text" for block in blocks)
+                result["finish_reasons"] = [data.get("stop_reason")]
+                result["response"] = "\n".join(block["text"] for block in blocks
+                                               if block["type"] == "text").strip()
+            else:
+                choices = data.get("choices", [])
+                result["choice_count"] = len(choices)
+                result["finish_reasons"] = [choice.get("finish_reason") for choice in choices]
+                result["response"] = "\n".join(choice.get("message", {}).get("content") or ""
+                                               for choice in choices).strip()
             result["usage_events"] = [data["usage"]] if "usage" in data else []
             if not result["response"]:
                 result["error"] = {"type": "EmptyResponse", "message": "No visible completion text"}
@@ -163,7 +181,7 @@ async def run(payload_path, output, caps, timeout, protocol="sdk"):
         for index, request in enumerate(payload["requests"]):
             for cap in caps:
                 result = (await replay(chat, request, cap, timeout) if protocol == "sdk" else
-                          await asyncio.to_thread(replay_completion_tokens, request, cap, timeout))
+                          await asyncio.to_thread(replay_http, request, cap, timeout, protocol))
                 directory = output / f"{index}-{cap}"
                 save(directory / "response.json", result)
                 if result["response"]:
@@ -205,7 +223,7 @@ def main():
     execute.add_argument("--out", required=True)
     execute.add_argument("--caps", required=True)
     execute.add_argument("--timeout", type=int, default=600)
-    execute.add_argument("--protocol", choices=("sdk", "completion-tokens"), default="sdk")
+    execute.add_argument("--protocol", choices=("sdk", "completion-tokens", "anthropic"), default="sdk")
     args = parser.parse_args()
     caps = json.loads(args.caps)
     validate_options(caps, args.timeout)
