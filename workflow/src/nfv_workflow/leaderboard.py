@@ -156,11 +156,10 @@ def render_site(data):
             amount = row["estimated_cost_usd"]
             limits = escape(json.dumps(run["limits"], sort_keys=True, indent=2))
             revision = sha(run["release_sha"])
-            pipeline = "Core runner" if row["pipeline"] == "core-ordered" else "PR reviewer"
             cells = [
                 f'<span class="rank">{index:02}</span>',
                 f'<strong>{escape(run["model"])}</strong><span class="system">{escape(row["tool"].upper())}'
-                f' <span aria-hidden="true">&middot;</span> {pipeline}</span>',
+                ' <span aria-hidden="true">&middot;</span> PR reviewer</span>',
                 f'<span class="badge {row["backend"]}">{escape(row["backend"].title())}</span>',
                 f'<strong class="score">{bench.percentage(row["f1"])}</strong>'
                 f'<span class="scorebar" aria-hidden="true"><span style="width:{row["f1"] * 100:.2f}%"></span></span>',
@@ -278,8 +277,8 @@ Rankings use F1, then coverage and recency. All entries use the full benchmark.<
 <input type="radio" name="backend" id="filter-lean"><label for="filter-lean">Lean</label></fieldset>
 {table(data["leaderboard"]) if data["leaderboard"] else "<p>No eligible full runs yet.</p>"}</section>
 <p class="note"><strong>Model-conditional results.</strong> NFV proofs and NFV refutations are not
-proofs of source correctness or confirmed source bugs. Core-runner and PR-reviewer entries use
-different pipelines and budgets; they are not controlled backend comparisons. Expand Details for provenance.</p>
+proofs of source correctness or confirmed source bugs. Entries use the PR-reviewer pipeline;
+different commits and budgets are not controlled backend comparisons. Expand Details for provenance.</p>
 <details id="metrics" class="methodology"><summary>About the benchmark &amp; scoring</summary>
 <p>206 Python programs, their docstrings and complete supplied postconditions.
 Inherited correct/incorrect labels are not independently proved ground truth.
@@ -300,11 +299,10 @@ missing accounting is unavailable, not zero.</p>
 {link(home + "/blob/dev/paper/DATA_LICENSE.md", "Dataset license")} and
 {link(home + "/blob/dev/paper/DATA_PROVENANCE.md", "attribution")}.</p>
 <p>Best historical scores may come from older NFV versions. Pilots, incomplete runs and independent
-verification/refutation sweeps are excluded. Core Lean entries are imported from hash-pinned retained
-ordered runs and their saved kernel-check logs; they are not newly replayed proofs and do not have the
-PR reviewer's separate input-domain/witness checks. New-tool submissions are not currently open.</p></details>
+verification/refutation sweeps are excluded. Only native Dafny/Lean PR-reviewer results are ranked;
+core-runner experiments are not imported. New-tool submissions are not currently open.</p></details>
 </main>
-<footer><p>Generated deterministically from validated Actions archives and hash-pinned retained Lean runs.
+<footer><p>Generated deterministically from validated, Actions-owned benchmark archives.
 The site refreshes after nightly Actions runs without additional inference.
 Older runs and failures remain in {link(home + "/actions/workflows/nfv-micro-bench.yml", "Actions")},
 not in the leaderboard. Evidence artifacts expire; a link is not fresh proof replay.
@@ -318,19 +316,6 @@ def build_site(api, repo, dataset, output):
     dataset_hash = hashlib.sha256(Path(dataset).read_bytes()).hexdigest()
     _, _, records, _, _ = bench.archived_statistics(api, repo)
     data = leaderboard_data(records, repo, dataset_hash)
-    if repo == "microsoft/neuro-formal-verification":
-        from .retained_lean import load_runs
-        retained = load_runs(Path(dataset).resolve().parents[2] / "benchmarks" / "lean" / "leaderboard.json",
-                             dataset, repo)
-        candidates = sorted(data["leaderboard"] + retained,
-                            key=lambda row: (-row["f1"], -row["coverage"],
-                                             -bench.utc_date(row["publication_run_created_at"]).timestamp(),
-                                             -int(row["run"]["run_id"])))
-        selected = {}
-        for row in candidates:
-            selected.setdefault((row["tool"], row["backend"], row["run"]["model"]), row)
-        data["leaderboard"] = list(selected.values())
-        data["track"] = "model-conditional-mixed-pipelines"
     if not data["leaderboard"]:
         raise Abstain("No completed full benchmark run is archived; refusing to replace the site")
     html = render_site(data)
