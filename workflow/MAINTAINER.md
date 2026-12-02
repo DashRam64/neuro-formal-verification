@@ -252,6 +252,11 @@ predictions (accuracy) and decisive predictions (coverage) over all 206 entries.
 **Precision** means accuracy among decisive results, or **N/A** if none, not
 incorrect-class precision. Unevaluated entries stay in the denominator;
 interrupted sweeps publish **PARTIAL** statistics and remain unsuccessful.
+Transient model-service errors, including the SDK's explicit empty-response
+error, get at most four transport attempts with the same request and timeout;
+they do not consume additional proof-repair rounds. Persistent errors still
+stop the worker. Completed checkpoints are retained, but workers do not resume
+them automatically; another billable sweep requires approval.
 Model-conditional verdicts are not source-correctness claims; original dataset
 labels are not independently proved facts. Lean verification requires its frozen
 whole-goal proof and a separate nonempty input-domain proof; refutation requires

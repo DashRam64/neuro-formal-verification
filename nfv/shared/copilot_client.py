@@ -132,6 +132,7 @@ _TRANSIENT = (
     "429", "rate limit", "too many requests",
     "temporarily unavailable", "service unavailable",
     "connection reset", "connection aborted", "server disconnected",
+    "no response was returned. send your message again to retry.",
 )
 
 

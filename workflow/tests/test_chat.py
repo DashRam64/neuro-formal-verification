@@ -7,10 +7,43 @@ import io
 import os
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 
 class WorkflowChatTests(unittest.TestCase):
+    def test_empty_provider_response_retries_without_changing_the_request(self):
+        from nfv.shared.copilot_client import LLMResponse, usage_scope
+        from nfv_workflow.chat import WorkflowChat
+        chat = WorkflowChat(model="test-model")
+        chat._client = object()
+        error = RuntimeError(
+            "Session error: No response was returned. Send your message again to retry.")
+        response = LLMResponse(text="checked response", model="test-model", elapsed_s=1)
+        with patch.object(chat, "_ask_once", new=AsyncMock(side_effect=[error, response])) as ask, \
+                patch("asyncio.sleep", new=AsyncMock()) as sleep, usage_scope() as usage:
+            self.assertIs(asyncio.run(chat.ask("system", "property", timeout=240)), response)
+        self.assertEqual(ask.await_args_list, [
+            call("system", "property", 240),
+            call("system", "property", 240)])
+        sleep.assert_awaited_once_with(2)
+        self.assertEqual(chat.usage.transport_retries, 1)
+        self.assertEqual(usage.transport_retries, 1)
+
+    def test_persistent_empty_provider_responses_remain_infrastructure_failures(self):
+        from nfv_workflow.chat import WorkflowChat
+        from nfv_workflow.outcomes import InferenceFailure
+        chat = WorkflowChat(model="test-model")
+        chat._client = object()
+        error = RuntimeError(
+            "Session error: No response was returned. Send your message again to retry.")
+        with patch.object(chat, "_ask_once", new=AsyncMock(side_effect=error)) as ask, \
+                patch("asyncio.sleep", new=AsyncMock()) as sleep:
+            with self.assertRaisesRegex(InferenceFailure, "No response was returned"):
+                asyncio.run(chat.ask("system", "property"))
+        self.assertEqual(ask.await_count, 4)
+        self.assertEqual([call.args[0] for call in sleep.await_args_list], [2, 4, 8])
+        self.assertEqual(chat.usage.transport_retries, 3)
+
     def test_provider_errors_fail_infrastructure_without_retrying_a_denial(self):
         from nfv_workflow.chat import WorkflowChat
         from nfv_workflow.outcomes import InferenceFailure
