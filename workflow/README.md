@@ -71,7 +71,16 @@ One `NFV_REVIEW_BUDGETS` repository JSON variable can set the same repair, witne
 and timeout limits for both backends and the benchmark; each run freezes its
 resolved configuration. Lean uses tactic-only proof repairs, with the separate
 input-domain/witness checks included in the corresponding stage's allowance.
-Syntax-repair limits are separate.
+Syntax-repair limits are separate. Lean translation refusals use its existing
+six-repair draft allowance rather than bypassing it. A refusal is feedback to
+reconsider a faithful representation, never permission to narrow the documented
+domain, weaken the property or invent missing semantics. An identical repeated
+Lean refusal stops further draft calls rather than spending the remaining
+allowance without new diagnostic information. Lean's checked value interface
+supports integers, booleans, strings, nested lists, optional values, products
+and tagged alternatives; concrete JSON witnesses use the same structure.
+Representations must preserve relevant source semantics, including exceptions
+and type distinctions. Unsupported semantics still fail explicitly.
 
 Translation uses a bare-JSON stage protocol and backend-specific formal models.
 Input domains must be justified by captured source/specifications and

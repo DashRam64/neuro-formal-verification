@@ -156,7 +156,7 @@ def save(path, value):
     path.write_text(json.dumps(value, indent=2), encoding="utf-8")
 
 
-def json_answer(text):
+def json_answer(text, *, draft=False):
     text = text.strip()
     if text.startswith("```json") and text.endswith("```"):
         text = text[7:-3].strip()
@@ -169,6 +169,8 @@ def json_answer(text):
         message = str(result.get("diagnostic", "No usable model was produced"))
         if result["failure"] == EXHAUSTED:
             raise ResourcesExhausted(message)
+        if draft:
+            return result
         raise Abstain(message)
     if isinstance(result, dict) and result.get("abstain"):
         raise Abstain(str(result["abstain"]))

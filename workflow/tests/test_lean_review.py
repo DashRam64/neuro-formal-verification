@@ -311,6 +311,72 @@ assert formal_block("lean", "proof").startswith("```lean")
         self.assertFalse(report["completed"])
         self.assertTrue(report["errors"])
 
+    def test_translation_refusals_and_invalid_drafts_share_the_syntax_repair_budget(self):
+        refusal = {"failure": INVALID, "diagnostic": "Reconsider the documented integer domain"}
+        invalid = {**self.draft, "result_type": "Unsupported"}
+        initial_refusal = {**refusal, "diagnostic": "No supported representation was identified"}
+        for initial in (initial_refusal, invalid):
+            with self.subTest(initial=initial):
+                chat = Chat([initial, refusal, self.draft, self.witness])
+                verifier = FakeLean()
+                report = asyncio.run(run(
+                    self.bundle, [self.claim], self.directory, chat,
+                    Limits(syntax_rounds=2, proof_rounds_verif=0, proof_rounds=0, num_refut=1),
+                    verifier, backend="lean"))
+                self.assertEqual(report["properties"][0]["status"], REFUTED, report["failures"])
+                finding = report["findings"][0]
+                self.assertEqual(finding["counters"]["syntax_repairs"], 2)
+                self.assertEqual(finding["translation"]["original_ensures"], self.draft["original_ensures"])
+                self.assertEqual(finding["counters"]["proof_repairs"], 0)
+                self.assertIn("Reconsider the documented integer domain",
+                              json.dumps(chat.prompts[2]))
+                self.assertEqual(sum(stage == "typecheck" for stage, _ in verifier.operations), 1)
+                validate_finding(finding, self.bundle)
+
+    def test_persistent_translation_refusals_stop_after_six_repairs_without_proof_checks(self):
+        refusal = {"failure": INVALID, "diagnostic": "Specific unsupported semantics"}
+        chat = Chat([{**refusal, "diagnostic": f"Unsupported detail {index}"} for index in range(7)])
+        verifier = FakeLean()
+        report = asyncio.run(run(self.bundle, [self.claim], self.directory, chat,
+                                 Limits(syntax_rounds=6), verifier, backend="lean"))
+        self.assertTrue(report["completed"])
+        self.assertFalse(report["errors"])
+        self.assertFalse(report["findings"])
+        self.assertFalse(report["verified"])
+        self.assertEqual(report["properties"][0]["status"], INVALID)
+        self.assertIn("Unsupported detail 6", report["failures"][0]["diagnostic"])
+        self.assertEqual(len(chat.prompts), 7)
+        self.assertFalse(verifier.operations)
+        self.assertEqual(len(list(self.directory.glob("*/drafts/*.json"))), 7)
+
+    def test_identical_refusal_stops_without_spending_the_remaining_draft_allowance(self):
+        refusal = {"failure": INVALID, "diagnostic": "Specific unsupported semantics"}
+        chat = Chat([refusal, refusal])
+        verifier = FakeLean()
+        report = asyncio.run(run(self.bundle, [self.claim], self.directory, chat,
+                                 Limits(), verifier, backend="lean"))
+        self.assertEqual(report["properties"][0]["status"], INVALID)
+        self.assertIn("Repeated Lean translation refusal", report["failures"][0]["diagnostic"])
+        self.assertEqual(len(chat.prompts), 2)
+        self.assertFalse(verifier.operations)
+        self.assertEqual(len(list(self.directory.glob("*/drafts/*.json"))), 2)
+
+    def test_proof_stage_failures_do_not_restart_translation_repairs(self):
+        refusal = {"failure": INVALID, "diagnostic": "No legal proof repair"}
+        chat = Chat([self.draft, self.witness, refusal])
+        report = asyncio.run(run(
+            self.bundle, [self.claim], self.directory, chat,
+            Limits(syntax_rounds=6, proof_rounds_verif=0, proof_rounds=1, num_refut=1),
+            FakeLean(witness=False), backend="lean"))
+        self.assertEqual(report["properties"][0]["status"], INVALID)
+        self.assertFalse(report["errors"])
+        self.assertEqual(len(chat.prompts), 3)
+        self.assertEqual(len(list(self.directory.glob("*/drafts/*.json"))), 1)
+        report = self.execute([{"failure": EXHAUSTED, "diagnostic": "No remaining model budget"}],
+                              limits=Limits(syntax_rounds=6))
+        self.assertEqual(report["properties"][0]["status"], EXHAUSTED)
+        self.assertFalse(report["errors"])
+
     def test_input_domain_timeout_remains_resources_exhausted(self):
         class Timeout(FakeLean):
             def prove(self, source, directory, proposition):
@@ -326,6 +392,63 @@ assert formal_block("lean", "proof").startswith("```lean")
                 report = self.execute([self.draft, {**self.witness, "witness": witness}])
                 self.assertEqual(report["properties"][0]["status"], INVALID)
                 self.assertFalse(report["findings"])
+
+    def test_structured_values_keep_the_whole_model_and_checked_witness_frozen(self):
+        for typ, value in (("String", 'hello"\nworld'), ("List String", ["a", ""]),
+                           ("List (List Int)", [[1, -2], []]),
+                           ("Prod String Bool", ["a", False]),
+                           ("Option Int", None), ("Option (Option Int)", {"some": None}),
+                           ("Sum (List Int) (Prod Int Int)", {"inr": [1, 2]})):
+            with self.subTest(typ=typ, value=value):
+                draft = {**self.draft, "parameters": [{"name": "x", "type": typ}], "result_type": typ,
+                         "original_ensures": ["result ≠ x"],
+                         "model": self.draft["model"].replace("(x : Int) : Int", f"(x : {typ}) : {typ}")
+                                                    .replace("  x + 1", "  x")}
+                report = self.execute([draft, {**self.witness, "witness": {"x": value}}])
+                self.assertEqual(report["properties"][0]["status"], REFUTED, report["failures"])
+                evidence = report["findings"][0]
+                validate_finding(evidence, self.bundle)
+                self.assertEqual(evidence["translation"]["witness"], {"x": value})
+                changed = copy.deepcopy(evidence)
+                changed["translation"]["witness"] = {"x": [] if typ == "String" else "wrong type"}
+                with self.assertRaises(Abstain):
+                    validate_finding(changed, self.bundle)
+
+    def test_structured_type_and_witness_encodings_fail_closed(self):
+        for typ in ("IO Int", "Int → Int", "List List Int", "Prod Int", "Int Bool",
+                    "List (List Int", "String\n", "List (" * 10 + "Int" + ")" * 10):
+            with self.subTest(typ=typ), self.assertRaises(Abstain):
+                lean_review.value_type(typ)
+        for typ, value in (("String", "\ud800"), ("String", "x" * 1001),
+                           ("List Int", [True]), ("List Int", [0] * 101),
+                           ("Prod Int Bool", [1]), ("Prod Int Bool", [1, 0]),
+                           ("Option Int", {"some": 1, "none": True}),
+                           ("Sum Int String", {"inl": 1, "inr": "a"}),
+                           ("List (List Int)", [[0] * 100] * 100)):
+            with self.subTest(typ=typ, value=repr(value)[:100]), self.assertRaises(Abstain):
+                lean_review.literal(value, typ)
+
+    @unittest.skipUnless(LEAN_PATH, "Lean 4.19.0 is not installed")
+    def test_real_kernel_checks_structured_domain_and_witness_evidence(self):
+        source = "def f(x):\n    return x\n"
+        self.bundle["sources"]["f.py"]["text"] = source
+        self.draft["model"] = self.draft["model"].replace("return x + 1", "return x").replace("  x + 1", "  x")
+        for typ, value in (("String", 'hello"\nworld'), ("List String", ["a", ""]),
+                           ("List (List Int)", [[1, -2], []]),
+                           ("Prod String Bool", ["a", False]),
+                           ("Option Int", None), ("Option Int", {"some": -1}),
+                           ("Sum Int String", {"inl": 3}), ("Sum Int String", {"inr": "a"})):
+            for holds in (True, False):
+                with self.subTest(typ=typ, holds=holds):
+                    draft = {**self.draft, "parameters": [{"name": "x", "type": typ}], "result_type": typ,
+                             "original_ensures": ["result = x" if holds else "result ≠ x"],
+                             "model": self.draft["model"].replace("(x : Int) : Int", f"(x : {typ}) : {typ}")}
+                    report = self.execute([draft] if holds else [draft, {**self.witness, "witness": {"x": value}}],
+                                          lean_review.Lean(30))
+                    self.assertEqual(report["properties"][0]["status"], VERIFIED if holds else REFUTED,
+                                     report["failures"])
+                    evidence = (report["verified"] if holds else report["findings"])[0]
+                    (validate_verification if holds else validate_finding)(evidence, self.bundle)
 
     def test_provenance_reserved_names_domain_and_whole_goal_are_replayed_before_publication(self):
         report = self.execute([self.draft, self.witness])

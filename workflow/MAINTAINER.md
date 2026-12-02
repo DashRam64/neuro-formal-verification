@@ -229,6 +229,40 @@ identities by a stable hash, never labels, and record the seed in run metadata;
 the seed and labels do not reach inference. Empty seeds preserve random pilots;
 full sweeps reject a seed. Use one fixed sample chosen before reading results.
 
+#### Shared budget calibration
+
+Calibrate Dafny and Lean with the same model, immutable NFV revision, sample and
+`NFV_REVIEW_BUDGETS`; change one budget dimension at a time. Fix unsupported
+representations and translation refusals before increasing proof budgets:
+extra proof repairs cannot rescue a draft that never reaches a verifier.
+Lean supports strings and bounded nested lists, optional values, products and
+tagged alternatives without changing the frozen-model or kernel-proof checks.
+Explicit refusals share its draft allowance; an identical repeated refusal
+stops rather than spending the remaining allowance on the same diagnostic.
+
+An efficiency candidate retains the default repair, verifier-call and
+per-property ceilings but uses two witness candidates, allocating five of the
+ten refutation repairs to each. A 480-second model timeout leaves room for slow
+responses without the historical core profile's 1,200-second allowance:
+
+```json
+{"syntax_rounds":6,"proof_rounds_verif":5,"proof_rounds":10,"num_refut":2,"verifier_timeout":60,"model_timeout":480,"entry_seconds":1800}
+```
+
+This is a calibration candidate, **not the default or a demonstrated optimum**.
+The benchmark still disables assumption minimization. A larger per-witness
+allowance can help a proof without increasing the total repair ceiling, while
+fewer witness proposals reduce possible model calls. Compare witness allocation
+and model timeout separately against the default five-witness, 240-second
+profile using approved, identically seeded pilots before combining them.
+Keep both backends on the same candidate; do not special-case benchmark entries
+or change source/domain fidelity to improve scores. Only completed paired
+206-entry native runs establish F1, accuracy, precision, coverage and total AIC
+for a proposed common profile. Inspect inference and threat-detection credits
+separately, retain unsuccessful calls, and do not infer dollar savings from
+repair-call counts. Pilots and historical core-runner results cannot establish
+native full-run quality or change leaderboard eligibility.
+
 Pilots report a denominator of five, not full-dataset accuracy. A full sweep
 uses 26 shards of at most eight entries, with up to ten active six-hour workers.
 The three daily sweeps can consume substantial personal credits; there is
