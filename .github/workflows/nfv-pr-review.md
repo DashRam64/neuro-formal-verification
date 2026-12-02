@@ -181,9 +181,13 @@ steps:
       GH_TOKEN: ${{ github.token }}
       NFV_CONTEXT_MANIFEST: ${{ runner.temp }}/nfv-context/context.json
       NFV_MODEL: ${{ vars.NFV_MODEL }}
+      NFV_REVIEW_BUDGETS: ${{ vars.NFV_REVIEW_BUDGETS }}
       NFV_SYNTAX_ROUNDS: ${{ vars.NFV_SYNTAX_ROUNDS }}
       NFV_PROOF_ROUNDS: ${{ vars.NFV_PROOF_ROUNDS }}
+      NFV_PROOF_ROUNDS_VERIF: ${{ vars.NFV_PROOF_ROUNDS_VERIF }}
+      NFV_NUM_REFUT: ${{ vars.NFV_NUM_REFUT }}
       NFV_VERIFIER_TIMEOUT: ${{ vars.NFV_VERIFIER_TIMEOUT }}
+      NFV_MODEL_TIMEOUT: ${{ vars.NFV_MODEL_TIMEOUT }}
       NFV_PROPERTY_SECONDS: ${{ vars.NFV_PROPERTY_SECONDS }}
       NFV_SIMPLIFY_REFUTATIONS: ${{ vars.NFV_SIMPLIFY_REFUTATIONS || 'true' }}
       NFV_CHECK_FIXES: ${{ vars.NFV_CHECK_FIXES || 'true' }}
@@ -230,14 +234,19 @@ steps:
       Path("nfv-input.json").write_text(json.dumps(index, indent=2, ensure_ascii=False), encoding="utf-8", newline="\n")
       PY
       fi
+      NFV_REVIEW_BUDGETS="$(python -c 'import json; from dataclasses import asdict; from nfv_workflow.cli import review_limits, BUDGET_VARIABLES; limits = asdict(review_limits()); print(json.dumps({field: limits[field] for _, field in BUDGET_VARIABLES}, separators=(",", ":")))')"
       {
         echo "NFV_BUNDLE=$bundle"
         echo "NFV_COLLECTION_STATUS=$collection"
         echo "NFV_MODEL=$NFV_MODEL"
+        echo "NFV_REVIEW_BUDGETS=$NFV_REVIEW_BUDGETS"
         # Optional repair/time budget; empty values keep the reviewer defaults.
         echo "NFV_SYNTAX_ROUNDS=$NFV_SYNTAX_ROUNDS"
         echo "NFV_PROOF_ROUNDS=$NFV_PROOF_ROUNDS"
+        echo "NFV_PROOF_ROUNDS_VERIF=$NFV_PROOF_ROUNDS_VERIF"
+        echo "NFV_NUM_REFUT=$NFV_NUM_REFUT"
         echo "NFV_VERIFIER_TIMEOUT=$NFV_VERIFIER_TIMEOUT"
+        echo "NFV_MODEL_TIMEOUT=$NFV_MODEL_TIMEOUT"
         echo "NFV_PROPERTY_SECONDS=$NFV_PROPERTY_SECONDS"
         echo "NFV_SIMPLIFY_REFUTATIONS=$NFV_SIMPLIFY_REFUTATIONS"
         echo "NFV_CHECK_FIXES=$NFV_CHECK_FIXES"

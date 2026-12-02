@@ -94,6 +94,12 @@ def validate_record(summary, url, repo, dataset_hash):
         raise Abstain("Leaderboard resource limits are missing")
 
 
+def eligible_budgets(run):
+    return run.get("backend") != "lean" or all(
+        run["limits"].get(field) == value
+        for field, value in (("proof_rounds_verif", 5), ("proof_rounds", 10), ("num_refut", 5)))
+
+
 def leaderboard_data(records, repo, dataset_hash):
     repo = repository(repo)
     for summary, url in records:
@@ -108,6 +114,8 @@ def leaderboard_data(records, repo, dataset_hash):
     for record in full:
         run = record[0]["run"]
         if run["model"] not in MODELS:
+            continue
+        if not eligible_budgets(run):
             continue
         key = (run.get("tool", "nfv"), run.get("backend", "dafny"),
                run["model"], run["dataset_sha256"])
@@ -300,7 +308,9 @@ missing accounting is unavailable, not zero.</p>
 {link(home + "/blob/dev/paper/DATA_PROVENANCE.md", "attribution")}.</p>
 <p>Best historical scores may come from older NFV versions. Pilots, incomplete runs and independent
 verification/refutation sweeps are excluded. Only native Dafny/Lean PR-reviewer results are ranked;
-core-runner experiments are not imported. New-tool submissions are not currently open.</p></details>
+core-runner experiments are not imported. Lean entries require five verification repairs,
+ten refutation repairs and five witness candidates; earlier-budget runs remain archived but unranked.
+New-tool submissions are not currently open.</p></details>
 </main>
 <footer><p>Generated deterministically from validated, Actions-owned benchmark archives.
 The site refreshes after nightly Actions runs without additional inference.
@@ -322,7 +332,8 @@ def build_site(api, repo, dataset, output):
     encoded = json.dumps(data, sort_keys=True, indent=2, allow_nan=False) + "\n"
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
-    bench.write_card(records, output / "benchmark.svg")
+    bench.write_card([record for record in records if eligible_budgets(record[0]["run"])],
+                     output / "benchmark.svg")
     (output / "index.html").write_text(html, encoding="utf-8", newline="\n")
     (output / "leaderboard.json").write_text(encoded, encoding="utf-8", newline="\n")
     (output / ".nojekyll").write_text("", encoding="utf-8")

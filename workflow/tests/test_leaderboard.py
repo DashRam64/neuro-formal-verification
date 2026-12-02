@@ -112,6 +112,7 @@ class LeaderboardTests(unittest.TestCase):
         dafny, dafny_url = self.record()
         lean, lean_url = self.record(124, day=14)
         lean["run"].update(backend="lean", evidence_protocol=benchmark.LEAN_EVIDENCE_PROTOCOL)
+        lean["run"]["limits"].update(proof_rounds_verif=5, proof_rounds=10, num_refut=5)
         data = self.data([(dafny, dafny_url), (lean, lean_url)])
         self.assertEqual(len(data["leaderboard"]), 2)
         self.assertEqual({row["backend"] for row in data["leaderboard"]}, {"dafny", "lean"})
@@ -120,6 +121,27 @@ class LeaderboardTests(unittest.TestCase):
         html = leaderboard.render_site(data)
         self.assertIn('data-backend="lean"', html)
         self.assertIn("PR reviewer", html)
+
+    def test_old_budget_lean_is_hidden_until_expanded_budget_results_arrive(self):
+        dafny = self.record()
+        old_lean, url = self.record(124, correct=95)
+        old_lean["run"].update(backend="lean", evidence_protocol=benchmark.LEAN_EVIDENCE_PROTOCOL)
+        old_lean["run"]["limits"] = {"proof_rounds": 2}
+        self.assertEqual([row["backend"] for row in self.data([dafny, (old_lean, url)])["leaderboard"]],
+                         ["dafny"])
+        opus, opus_url = self.record(125, "claude-opus-5.5", correct=70)
+        opus["run"].update(backend="lean", evidence_protocol=benchmark.LEAN_EVIDENCE_PROTOCOL)
+        opus["run"]["limits"].update(proof_rounds_verif=5, proof_rounds=10, num_refut=5)
+        rows = self.data([dafny, (old_lean, url), (opus, opus_url)])["leaderboard"]
+        self.assertEqual([row["run"]["run_id"] for row in rows], ["123", "125"])
+        self.assertEqual(old_lean["run"]["limits"], {"proof_rounds": 2})
+        records = [dafny, (old_lean, url)]
+        with patch.object(benchmark, "archived_statistics", return_value=([], {}, records, set(), [])), \
+                patch.object(benchmark, "write_card") as card:
+            leaderboard.build_site(None, REPO, self.dataset, self.directory / "site")
+        self.assertEqual(card.call_args.args[0], [dafny])
+        html = (self.directory / "site/index.html").read_text(encoding="utf-8")
+        self.assertNotIn('<tr data-backend="lean">', html)
 
     def test_bad_counts_metrics_links_dataset_and_unsupported_backends_fail_closed(self):
         original, url = self.record()
@@ -277,6 +299,7 @@ class LeaderboardTests(unittest.TestCase):
         summary, _ = self.record()
         summary["run"].update(repository=repo, backend="lean",
                               evidence_protocol=benchmark.LEAN_EVIDENCE_PROTOCOL)
+        summary["run"]["limits"].update(proof_rounds_verif=5, proof_rounds=10, num_refut=5)
         url = f"https://github.com/{repo}/discussions/1#discussioncomment-123"
         records = [(summary, url)]
         with patch.object(benchmark, "archived_statistics", return_value=([], {}, records, set(), [])), \

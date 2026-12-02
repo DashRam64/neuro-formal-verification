@@ -163,16 +163,14 @@ def accepted(result):
 
 async def run_property(claim, bundle, chat, directory, limits, verifier=None):
     from .general import LANGUAGE_GUIDES, ToolFailure, json_answer, save
-    from nfv.shared.config import validate_proof_rounds
-
-    validate_proof_rounds(limits.proof_rounds)
     verifier = verifier or Lean(limits.verifier_timeout)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "translation.json").unlink(missing_ok=True)
     started = time.monotonic()
     transcript, proof_log = [], []
-    counters = {"translation_calls": 1, "syntax_repairs": 0, "proof_repairs": 0}
+    counters = {"translation_calls": 1, "syntax_repairs": 0, "proof_repairs": 0,
+                "verification_repairs": 0, "refutation_repairs": 0, "witness_attempts": 0}
     system = read_prompt("lean_prompt.txt")
     context = {"identity": bundle["identity"], "claim": claim,
                "language_semantics": LANGUAGE_GUIDES[claim["language"]], **scoped_context(bundle, claim)}
@@ -243,10 +241,9 @@ async def run_property(claim, bundle, chat, directory, limits, verifier=None):
     save(directory / "translation.json", translation)
     definitions = ", ".join(re.findall(r"(?m)^def (\w+)\b", lean._code(model)))
 
-    async def prove(stage, proposition, initial=None, repairs=None):
+    async def prove(stage, proposition, repairs, pool, initial=None):
         tactics = initial or f"simp [{definitions}]\n<;> omega"
         attempt = 0
-        repairs = limits.proof_rounds if repairs is None else repairs
         while True:
             budget()
             try:
@@ -264,11 +261,10 @@ async def run_property(claim, bundle, chat, directory, limits, verifier=None):
                 return {"proposition": proposition, "tactics": tactics, "source": source, "result": result,
                         "evidence": f"{claim['id']}/{stage}/{attempt}/model.lean",
                         "sha256": hashlib.sha256(source.encode()).hexdigest()}
-            if attempt >= repairs or counters["proof_repairs"] >= limits.proof_rounds:
-                if result.get("outcome") == "timeout" and stage != "verification":
-                    raise ResourcesExhausted(f"Lean {stage} exceeded its verifier budget")
+            if attempt >= repairs:
                 return None
             counters["proof_repairs"] += 1
+            counters[pool] += 1
             attempt += 1
             response = await ask("proof-repair", {
                 "instruction": "Return ONLY {\"tactics\":\"indented Lean tactic body\"}. Never change the "
@@ -280,36 +276,77 @@ async def run_property(claim, bundle, chat, directory, limits, verifier=None):
                 raise Abstain("Lean proof repair attempted to replace frozen computation or metadata")
             tactics = response["tactics"]
 
-    positive = await prove("verification", "nfv_goal", repairs=limits.proof_rounds // 2)
+    positive = await prove("verification", "nfv_goal", limits.proof_rounds_verif, "verification_repairs")
     if positive:
-        domain = await prove("input-domain", domain_goal(translation))
+        domain = await prove("input-domain", domain_goal(translation),
+                             limits.proof_rounds_verif - counters["verification_repairs"], "verification_repairs")
         if domain is None:
+            if proof_log[-1]["result"].get("outcome") == "timeout":
+                raise ResourcesExhausted("Lean input-domain exceeded its verifier budget")
             raise Abstain("No feasible input was established for the frozen Lean domain")
         kind, proof, checks = "conditional-model-verification", positive, {"input_domain": domain}
     else:
-        response = await ask("witness", {
-            "instruction": "Return ONLY witness, explanation and optional presentation. Bind EVERY input "
-                           "to a concrete JSON integer, boolean or list. Do not change any frozen model metadata.",
-            "source_context": context, "translation": translation, "verification": proof_log[-1]["result"]})
-        if (not isinstance(response, dict) or not {"witness", "explanation"} <= set(response)
-                or set(response) - {"witness", "explanation", "presentation"}):
-            raise Abstain("Lean witness response attempted to replace frozen translation metadata")
-        translation = {**translation, **response}
-        statement = witness_goal(translation)
-        save(directory / "translation.json", translation)
-        witness = await prove("witness", statement)
-        if witness is None:
-            raise Abstain("The displayed Lean counterexample was not proved feasible and violating")
-        args = "".join(" " + literal(translation["witness"][p["name"]], p["type"])
-                       for p in parameters(translation))
-        tactics = ("intro h\nunfold nfv_goal at h\n"
-                   f"have violation : {statement} := by\n"
-                   + textwrap.indent(textwrap.dedent(witness["tactics"]).strip(), "  ")
-                   + f"\nexact violation.2 (h{args} violation.1)")
-        negative = await prove("refutation", "Not nfv_goal", initial=tactics)
-        if negative is None:
-            raise ResourcesExhausted("Lean whole-property refutation did not succeed")
-        kind, proof, checks = "conditional-model-refutation", negative, {"witness": witness}
+        search, seen = [], set()
+        rounds, remainder = divmod(limits.proof_rounds, limits.num_refut)
+        verification_result = proof_log[-1]["result"]
+        for candidate in range(limits.num_refut):
+            budget()
+            response = await ask("witness", {
+                "instruction": "Return ONLY witness, explanation and optional presentation. Bind EVERY input "
+                               "to a concrete JSON integer, boolean or list. Do not change any frozen model "
+                               "metadata. Choose a witness different from previous_attempts.",
+                "source_context": context, "translation": translation, "verification": verification_result,
+                "previous_attempts": search})
+            if (not isinstance(response, dict) or not {"witness", "explanation"} <= set(response)
+                    or set(response) - {"witness", "explanation", "presentation"}):
+                raise Abstain("Lean witness response attempted to replace frozen translation metadata")
+            counters["witness_attempts"] += 1
+            candidate_translation = {**{k: v for k, v in translation.items()
+                                        if k not in ("witness", "presentation")}, **response}
+            repair_budget = rounds + (candidate < remainder)
+            record = {"witness": response["witness"], "repair_budget": repair_budget}
+            search.append(record)
+            save(directory / "refutation-search.json", search)
+            key = json.dumps(response["witness"], sort_keys=True)
+            if key in seen:
+                record["diagnostic"] = "Repeated witness; no duplicate proof checks performed"
+                save(directory / "refutation-search.json", search)
+                continue
+            seen.add(key)
+            try:
+                statement = witness_goal(candidate_translation)
+            except (Abstain, TypeError, ValueError) as exc:
+                record["diagnostic"] = str(exc)
+                save(directory / "refutation-search.json", search)
+                continue
+            used = counters["refutation_repairs"]
+            witness = await prove(f"witness-{candidate}", statement, repair_budget, "refutation_repairs")
+            record["last_check"] = diagnostics(proof_log[-1]["result"])
+            if witness is None:
+                record["diagnostic"] = "Counterexample was not proved feasible and violating"
+                save(directory / "refutation-search.json", search)
+                continue
+            args = "".join(" " + literal(candidate_translation["witness"][p["name"]], p["type"])
+                           for p in parameters(candidate_translation))
+            tactics = ("intro h\nunfold nfv_goal at h\n"
+                       f"have violation : {statement} := by\n"
+                       + textwrap.indent(textwrap.dedent(witness["tactics"]).strip(), "  ")
+                       + f"\nexact violation.2 (h{args} violation.1)")
+            negative = await prove(f"refutation-{candidate}", "Not nfv_goal",
+                                   repair_budget - (counters["refutation_repairs"] - used),
+                                   "refutation_repairs", initial=tactics)
+            record["last_check"] = diagnostics(proof_log[-1]["result"])
+            record["accepted"] = negative is not None
+            save(directory / "refutation-search.json", search)
+            if negative is not None:
+                translation = candidate_translation
+                save(directory / "translation.json", translation)
+                kind, proof, checks = "conditional-model-refutation", negative, {"witness": witness}
+                break
+        else:
+            raise ResourcesExhausted(
+                f"Lean refutation exhausted {limits.num_refut} witness slots sharing "
+                f"{limits.proof_rounds} proof repairs")
     evidence = {"kind": kind, "backend": "lean", "candidate": claim, "translation": translation,
                 "source_map": mapped, "model": proof["source"], "model_sha256": proof["sha256"],
                 "proof": proof, "checks": checks, "result": proof["result"], "evidence": proof["evidence"],

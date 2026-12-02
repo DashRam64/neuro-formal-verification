@@ -81,7 +81,8 @@ nfv-workflow extract --bundle .nfv-work\bundle.json --model $env:NFV_MODEL --out
 nfv-workflow run --bundle .nfv-work\bundle.json --properties .nfv-work\properties.json --model $env:NFV_MODEL --out .nfv-work\evidence
 ```
 
-`run` and general `evaluate` accept `--syntax-rounds`, `--proof-rounds`,
+`run` and general `evaluate` accept `--syntax-rounds`, `--proof-rounds-verif`,
+`--proof-rounds`, `--num-refut`,
 `--verifier-timeout`, `--[no-]simplify-refutations` and `--[no-]check-fixes`.
 `run` and general `evaluate` accept `--backend dafny|lean`; an explicit
 option overrides `NFV_BACKEND`, and an unset variable defaults to Dafny. Local Lean
@@ -344,6 +345,9 @@ native reviewer evidence protocol; relabeling core-runner experiments is invalid
 Pages reads the persistent native statistics archives and has no dependency on
 local development-run bundles. Completed native Lean runs enter through the same
 archive validation and selection path as Dafny.
+Lean leaderboard entries require the shared budget of five verification repairs,
+ten refutation repairs and five witness candidates. Earlier Lean runs remain
+archived but are not ranked.
 Other backends require checker integration, not just a metadata label. See
 [scoring and integration constraints](../paper/LEADERBOARD.md). New-tool submissions
 are not currently open.

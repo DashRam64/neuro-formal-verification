@@ -60,10 +60,17 @@ contracts, allowing bounded draft repairs before freezing. It then tries
 verification first, followed, if needed, by witnessed refutation on the same
 frozen model.
 
-Proof repair is capped at two model rounds for either backend, excluding initial
-verifier attempts. Dafny uses annotation repairs for refutation after automatic
-verification; Lean shares its allowance across verification, input-domain and
-witness/refutation checks. Syntax-repair limits are separate.
+By default, verification gets up to five proof repairs before
+refutation tries up to five distinct witnesses. Ten refutation repair rounds are
+split evenly across those witness slots, with remainder rounds assigned to
+earlier slots; each witness also gets an initial check. Proof repairs cannot
+change the frozen model's computation, complete property or contracts, and each
+new witness is checked independently. The PR reviewer and nightly runner share
+these [configurable budgets](REFERENCE.md#repository-variables).
+One `NFV_REVIEW_BUDGETS` repository JSON variable can set the same repair, witness
+and timeout limits for both backends and the benchmark; each run freezes its
+resolved configuration. Lean uses tactic-only proof repairs, with the separate
+input-domain/witness checks included in the corresponding stage's allowance.
 
 Translation uses a bare-JSON stage protocol and backend-specific formal models.
 Input domains must be justified by captured source/specifications and
