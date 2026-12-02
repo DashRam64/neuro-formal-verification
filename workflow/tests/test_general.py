@@ -374,6 +374,14 @@ class GeneralTests(unittest.TestCase):
                 self.assertIn("ensures !((r == n))", source)
                 self.assertIn("method NfvWitnessCheck()", source)
 
+    def test_shared_limits_reject_excess_repairs_and_witness_slots(self):
+        for field in ("syntax_rounds", "proof_rounds", "proof_rounds_verif", "num_refut"):
+            for value in (-1, 31, True, 1.5):
+                with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, field):
+                    Limits(**{field: value})
+        with self.assertRaisesRegex(ValueError, "num_refut"):
+            Limits(num_refut=0)
+
     def test_type_repair_budget_is_six(self):
         bundle, claim, translation = fixture()
         class TypeFailures(FailingVerifier):

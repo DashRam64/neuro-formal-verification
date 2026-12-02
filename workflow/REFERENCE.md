@@ -15,16 +15,34 @@ checks and the [reviewer guide](README.md) for results and limitations.
 | `NFV_RELEASE_SHA` | Full trusted 40-character NFV commit matching both installed package pins; unset until first-install post-merge activation |
 | `NFV_MODEL` | Approved Copilot model ID; new-install default `claude-opus-5.5` |
 | `NFV_BACKEND` | `dafny` (default) or `lean`; selected verifier is installed automatically |
+| `NFV_REVIEW_BUDGETS` | Optional central JSON object of budget fields, shared by every reviewer backend and the nightly runner; overrides corresponding individual variables |
 | `NFV_SYNTAX_ROUNDS` | 6 repairs, maximum 20 |
 | `NFV_PROOF_ROUNDS_VERIF` | 5 positive-proof repairs (Dafny annotations or Lean tactics), range 0..30 |
 | `NFV_PROOF_ROUNDS` | 10 total refutation-proof repairs across witness candidates, range 0..30 |
 | `NFV_NUM_REFUT` | Up to 5 distinct witness candidates, range 1..30 |
 | `NFV_VERIFIER_TIMEOUT` | 60 seconds per verifier call |
+| `NFV_MODEL_TIMEOUT` | 240 seconds per translation/repair response |
 | `NFV_PROPERTY_SECONDS` | 1800 seconds per property |
 | `NFV_SIMPLIFY_REFUTATIONS` | `true`; Dafny-only shorter checked-property follow-up |
 | `NFV_CHECK_FIXES` | `true`; Dafny-only model-checked candidate-fix follow-up |
 
-Unset budgets retain defaults. Boolean flags accept `true` or `false`;
+Both backends resolve one shared `Limits` configuration. To control all reviewer
+budgets with one repository variable, set `NFV_REVIEW_BUDGETS` to:
+
+```json
+{"syntax_rounds":6,"proof_rounds_verif":5,"proof_rounds":10,"num_refut":5,"verifier_timeout":60,"model_timeout":240,"entry_seconds":1800}
+```
+
+Only the seven fields above are allowed; values must be integers within the
+documented ranges. Missing fields use individual variables, then shared defaults.
+Central JSON takes precedence over individual variables; explicit local CLI
+options override the resolved configuration for that invocation. Empty settings
+retain defaults. Malformed configuration fails before inference. Each benchmark
+freezes the resolved limits, so later variable changes do not change an active
+run or its saved evidence. This configuration is for the PR reviewer and its
+benchmark, not the paper/core-runner experiments.
+
+Boolean flags accept `true` or `false`;
 unset or empty enables them. Properties run sequentially within a 360-minute
 job timeout. Model and budget changes require approval.
 
@@ -32,7 +50,11 @@ Verification repairs run before refutation, without changing frozen computation,
 properties or contracts. Refutation repairs are divided evenly among the witness
 slots; remainder rounds go to earlier slots. The defaults allow two repairs per
 witness, in addition to its initial proof check. Each new witness starts with a
-fresh annotation plan and must pass the same proof and input-domain checks.
+fresh proof plan and must pass the same proof and input-domain checks.
+Repairs are annotation-only for Dafny and tactic-only for Lean. Lean's positive
+proof and separate input-domain check share the verification repair allowance;
+each witness proof and its whole-negation proof share that witness slot's
+refutation repair allowance. Neither stage borrows another stage's budget.
 Repeated or malformed witnesses consume a slot without proof repairs. Zero
 repair rounds still permit initial checks. The nightly runner freezes and uses
 these same budgets; its optional-assumption minimization and follow-ups stay off.

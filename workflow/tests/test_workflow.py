@@ -1828,9 +1828,24 @@ class AuditTests(ScratchTest):
     def test_workflow_exports_budget_variables(self):
         text = (Path(__file__).parents[2] / ".github" / "workflows" / "nfv-pr-review.md").read_text(encoding="utf-8")
         for name in ("NFV_SYNTAX_ROUNDS", "NFV_PROOF_ROUNDS", "NFV_PROOF_ROUNDS_VERIF",
-                     "NFV_NUM_REFUT", "NFV_VERIFIER_TIMEOUT", "NFV_PROPERTY_SECONDS"):
+                     "NFV_NUM_REFUT", "NFV_VERIFIER_TIMEOUT", "NFV_PROPERTY_SECONDS",
+                     "NFV_MODEL_TIMEOUT", "NFV_REVIEW_BUDGETS"):
             self.assertIn(f"{name}: ${{{{ vars.{name} }}}}", text)
             self.assertIn(f'echo "{name}=${name}"', text)
+
+    def test_central_budget_json_overrides_legacy_variables_and_rejects_bad_settings(self):
+        from nfv_workflow.general import Limits
+        limits = audit_limits({"NFV_REVIEW_BUDGETS": json.dumps({
+            "proof_rounds": 11, "proof_rounds_verif": 7, "num_refut": 3, "model_timeout": 300}),
+            "NFV_PROOF_ROUNDS": "2"})
+        self.assertEqual((limits.proof_rounds, limits.proof_rounds_verif, limits.num_refut,
+                          limits.model_timeout), (11, 7, 3, 300))
+        self.assertEqual(audit_limits({"NFV_REVIEW_BUDGETS": "{}"}), Limits())
+        for value in ("invalid", "[]", "null", '{"backend":"lean"}', '{"proof_rounds":true}',
+                      '{"proof_rounds":2.5}', '{"proof_rounds":31}', '{"num_refut":0}',
+                      '{"verifier_timeout":0}', '{"minimize_assumptions":false}'):
+            with self.subTest(value=value), self.assertRaises(Abstain):
+                audit_limits({"NFV_REVIEW_BUDGETS": value})
 
     def test_workflow_exports_independent_default_on_followup_flags(self):
         text = (Path(__file__).parents[2] / ".github" / "workflows" / "nfv-pr-review.md").read_text(encoding="utf-8")

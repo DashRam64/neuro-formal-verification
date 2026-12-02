@@ -329,6 +329,22 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(manifest["run"], run)
         self.assertFalse(limits.minimize_assumptions)
 
+    def test_central_budgets_are_identical_and_snapshot_bound_for_both_backends(self):
+        configured = {"proof_rounds": 11, "proof_rounds_verif": 7, "num_refut": 3,
+                      "model_timeout": 300, "entry_seconds": 1500}
+        runs = []
+        with patch.dict(os.environ, {"NFV_REVIEW_BUDGETS": json.dumps(configured)}):
+            for backend in ("dafny", "lean"):
+                directory = self.directory / f"central-{backend}"
+                runs.append(benchmark.prepare(
+                    self.dataset, directory, RELEASE, "test-model", REPO, 1, 1, count=5, backend=backend))
+        self.assertEqual(runs[0]["limits"], runs[1]["limits"])
+        with patch.dict(os.environ, {"NFV_REVIEW_BUDGETS": '{"proof_rounds":0}'}):
+            for backend in ("dafny", "lean"):
+                manifest, _ = benchmark.prepared_cases(self.directory / f"central-{backend}")
+                for field, value in configured.items():
+                    self.assertEqual(manifest["run"]["limits"][field], value)
+
     def test_preparation_shuffles_class_leaking_dataset_order(self):
         with patch.object(benchmark.random.SystemRandom, "shuffle") as shuffle:
             benchmark.prepare(self.dataset, self.directory / "fresh", RELEASE, "test-model", REPO, 1, 1)
@@ -1413,7 +1429,7 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn('commits/dev', coordinator)
         self.assertIn('release_sha="$WORKFLOW_SHA"', coordinator)
         self.assertIn("WORKFLOW_SHA: ${{ github.sha }}", coordinator)
-        self.assertNotIn("vars.NFV_MODEL", coordinator)
+        self.assertNotIn("${{ vars.NFV_MODEL }}", coordinator)
         self.assertIn("NFV_MODEL: ${{ steps.source.outputs.model }}", coordinator)
         for name in ("NFV_PROOF_ROUNDS_VERIF", "NFV_NUM_REFUT"):
             self.assertIn(f"{name}: ${{{{ vars.{name} }}}}", coordinator)
@@ -1424,6 +1440,8 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn('case "$NFV_BENCH_BACKEND" in', coordinator)
         self.assertIn('--backend "$NFV_BENCH_BACKEND"', coordinator)
         self.assertIn("backend: ${{ needs.prepare.outputs.backend }}", coordinator)
+        for name in ("NFV_PROOF_ROUNDS_VERIF", "NFV_NUM_REFUT", "NFV_REVIEW_BUDGETS", "NFV_MODEL_TIMEOUT"):
+            self.assertIn(f"{name}: ${{{{ vars.{name} }}}}", coordinator)
         self.assertIn('options: ["gpt-5.6-sol", "gpt-6.2-sol", "claude-opus-5.5"]', coordinator)
         for schedule, model in (("17 8 * * *", "gpt-5.6-sol"),
                                 ("17 9 * * *", "gpt-6.2-sol"),

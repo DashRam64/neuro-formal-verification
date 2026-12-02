@@ -347,6 +347,11 @@ native reviewer evidence protocol; relabeling core-runner experiments is invalid
 Pages reads the persistent native statistics archives and has no dependency on
 local development-run bundles. Completed native Lean runs enter through the same
 archive validation and selection path as Dafny.
+Both backends must record the same complete reviewer budget: six syntax repairs,
+five verification repairs, ten refutation repairs across five witness candidates,
+60 seconds per verifier call, 240 seconds per model call and 1,800 seconds per
+program, with assumption minimization disabled. Missing or different budgets are
+ineligible for both the table and README card; their archives remain unchanged.
 Other backends require checker integration, not just a metadata label. See
 [scoring and integration constraints](../paper/LEADERBOARD.md). New-tool submissions
 are not currently open.

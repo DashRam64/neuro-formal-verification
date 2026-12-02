@@ -384,10 +384,13 @@ assert formal_block("lean", "proof").startswith("```lean")
                      else ["--event", str(bundle_path), "--submission", str(claims_path)])
             with patch.object(cli, "run_general", new_callable=AsyncMock) as pipeline, \
                     patch.object(cli, "collect", return_value=self.bundle), \
-                    patch.object(cli, "submission", return_value=[self.claim]):
+                    patch.object(cli, "submission", return_value=[self.claim]), \
+                    patch.dict(os.environ, {"NFV_REVIEW_BUDGETS": '{"proof_rounds":11,"num_refut":3}'}):
                 pipeline.return_value = {"findings": [], "errors": []}
-                self.assertEqual(cli.main([command, *args]), 0)
+                self.assertEqual(cli.main([command, *args, "--num-refut", "2"]), 0)
                 self.assertEqual(pipeline.call_args.kwargs["backend"], "lean")
+                limits = pipeline.call_args.args[4]
+                self.assertEqual((limits.proof_rounds, limits.num_refut), (11, 2))
         with patch.object(cli, "audit", return_value={"errors": []}) as audit:
             cli.main(["audit", "--backend", "lean", "--proposals", str(claims_path)])
             self.assertEqual(audit.call_args.kwargs["backend"], "lean")

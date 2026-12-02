@@ -148,6 +148,10 @@ the nightly benchmark selects either reviewer backend and defaults to Dafny.
   refutation repairs per property (Dafny annotations or Lean tactics). Split refutation rounds
   evenly, assigning remainders to earlier slots; keep each witness fixed within
   its proof repairs and restart proof annotations/tactics for the next witness.
+  Reviewer backends share one `Limits` configuration, optionally controlled by
+  `NFV_REVIEW_BUDGETS`. Dafny repairs annotations; Lean repairs tactics. Lean's
+  domain/witness evidence shares its corresponding stage budget. Freeze resolved
+  limits in run metadata; never reread live settings during proof search.
 - Do not modify the dataset or retained results in `paper/data` and
   `paper/results`; they are checksum-pinned and marked `-text` in
   `.gitattributes`. Public docs must not reveal private provenance; keep model

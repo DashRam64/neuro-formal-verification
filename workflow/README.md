@@ -65,9 +65,12 @@ refutation tries up to five distinct witnesses. Ten refutation repair rounds are
 split evenly across those witness slots, with remainder rounds assigned to
 earlier slots; each witness also gets an initial check. Proof repairs cannot
 change the frozen model's computation, complete property or contracts, and each
-new witness is checked independently. Both backends, the PR reviewer and the
-nightly runner share these [configurable budgets](REFERENCE.md#repository-variables).
-Lean shares each stage's repairs with its input-domain or witness checks.
+new witness is checked independently. The PR reviewer and nightly runner share
+these [configurable budgets](REFERENCE.md#repository-variables).
+One `NFV_REVIEW_BUDGETS` repository JSON variable can set the same repair, witness
+and timeout limits for both backends and the benchmark; each run freezes its
+resolved configuration. Lean uses tactic-only proof repairs, with the separate
+input-domain/witness checks included in the corresponding stage's allowance.
 Syntax-repair limits are separate.
 
 Translation uses a bare-JSON stage protocol and backend-specific formal models.
