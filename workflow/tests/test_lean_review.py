@@ -442,12 +442,14 @@ assert formal_block("lean", "proof").startswith("```lean")
                 self.assertEqual(report["properties"][0]["status"], status)
                 self.assertIn(diagnostic, report["failures"][0]["diagnostic"])
 
-    def test_unsupported_semantics_is_a_property_failure_and_tool_failure_is_fatal(self):
+    def test_unsupported_semantics_is_a_property_failure_and_tool_failure_is_operational(self):
         report = self.execute([{"failure": INVALID, "diagnostic": "Dynamic numeric domain is unsupported"}])
         self.assertTrue(report["completed"])
         self.assertEqual(report["properties"][0]["status"], INVALID)
         report = self.execute([self.draft], FakeLean(tool_error=True))
-        self.assertFalse(report["completed"])
+        self.assertTrue(report["completed"])
+        self.assertEqual(report["properties"], [])
+        self.assertEqual(report["infrastructure_failures"][0]["kind"], "verifier")
         self.assertTrue(report["errors"])
 
     def test_translation_refusals_and_invalid_drafts_share_the_syntax_repair_budget(self):
