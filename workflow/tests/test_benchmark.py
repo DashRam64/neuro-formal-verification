@@ -208,8 +208,7 @@ class BenchmarkTests(unittest.TestCase):
             report = asyncio.run(run(
                 case["bundle"], case["properties"], self.directory / "lean",
                 LeanChat([draft] if positive else [draft, witness]),
-                Limits(proof_rounds=0, proof_rounds_verif=0, num_refut=1,
-                       minimize_assumptions=False), verifier, backend="lean"))
+                refutation_limits(proof_rounds=0, minimize_assumptions=False), verifier, backend="lean"))
         return case, report, verifier
 
     def test_native_lean_verification_refutation_and_backend_binding(self):
@@ -1432,6 +1431,8 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn("WORKFLOW_SHA: ${{ github.sha }}", coordinator)
         self.assertNotIn("${{ vars.NFV_MODEL }}", coordinator)
         self.assertIn("NFV_MODEL: ${{ steps.source.outputs.model }}", coordinator)
+        for name in ("NFV_PROOF_ROUNDS_VERIF", "NFV_NUM_REFUT"):
+            self.assertIn(f"{name}: ${{{{ vars.{name} }}}}", coordinator)
         self.assertIn('options: ["dafny", "lean"]', coordinator)
         self.assertIn('default: "dafny"', coordinator)
         self.assertIn("inputs.backend || vars.NFV_BENCH_BACKEND || 'dafny'", coordinator)

@@ -101,73 +101,89 @@ class LeanReviewTests(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.directory)
 
-    def execute(self, responses, verifier=None, rounds=0):
+    def execute(self, responses, verifier=None, rounds=0, limits=None):
         return asyncio.run(run(self.bundle, [self.claim], self.directory, Chat(responses),
-                               Limits(syntax_rounds=0, proof_rounds=rounds, proof_rounds_verif=0, num_refut=1),
+                               limits or Limits(syntax_rounds=0, proof_rounds=rounds,
+                                                proof_rounds_verif=0, num_refut=1),
                                verifier or FakeLean(), backend="lean"))
 
-    def test_shared_defaults_allocate_separate_verification_and_witness_budgets(self):
+    def test_verification_and_refutation_budgets_are_independent_and_split_remainder_first(self):
         verifier = FakeLean(witness=False)
-        responses = [self.draft] + [{"tactics": "simp [nfv_goal]"}] * 5
-        for value in range(5):
-            responses += [{**self.witness, "witness": {"x": value}},
-                          {"tactics": "simp [nfv_property]"}, {"tactics": "simp [nfv_property]"}]
-        report = asyncio.run(run(self.bundle, [self.claim], self.directory, Chat(responses),
-                                 Limits(syntax_rounds=0), verifier, backend="lean"))
+        responses = [self.draft] + [{"tactics": "omega"}] * 5
+        for value, repairs in enumerate((3, 2, 2, 2, 2)):
+            responses.append({**self.witness, "witness": {"x": value}})
+            responses.extend([{"tactics": "omega"}] * repairs)
+        report = self.execute(responses, verifier,
+                              limits=Limits(proof_rounds_verif=5, proof_rounds=11, num_refut=5))
         self.assertFalse(report["errors"], report)
         self.assertFalse(report["findings"], report)
         self.assertEqual(report["properties"][0]["status"], EXHAUSTED)
         self.assertEqual(sum(goal == "nfv_goal" for goal, _ in verifier.operations), 6)
-        self.assertEqual(sum("¬ nfv_property" in goal for goal, _ in verifier.operations), 15)
-        search = json.loads(next(self.directory.glob("*/refutation-search.json")).read_text())
-        self.assertEqual([item["repair_budget"] for item in search], [2] * 5)
+        records = json.loads(next(self.directory.glob("*/refutation-search.json")).read_text())
+        self.assertEqual([record["repair_budget"] for record in records], [3, 2, 2, 2, 2])
+        self.assertEqual([len(record["checks"]) for record in records], [4, 3, 3, 3, 3])
+        transcript = json.loads(next(self.directory.glob("*/model-transcript.json")).read_text())
+        self.assertEqual(sum(row["stage"] == "verification-repair" for row in transcript), 5)
+        self.assertEqual(sum(row["stage"] == "proof-repair" for row in transcript), 11)
 
-    def test_witness_slots_split_remainders_and_skip_duplicate_or_invalid_candidates(self):
-        verifier = FakeLean(witness=False)
-        responses = [self.draft, self.witness, {"tactics": "simp"}, {"tactics": "simp"},
-                     self.witness, {**self.witness, "witness": {"x": "invalid"}}]
-        report = asyncio.run(run(self.bundle, [self.claim], self.directory, Chat(responses),
-                                 Limits(syntax_rounds=0, proof_rounds=4, proof_rounds_verif=0, num_refut=3),
-                                 verifier, backend="lean"))
-        self.assertEqual(report["properties"][0]["status"], EXHAUSTED)
-        self.assertFalse(report["errors"], report)
-        search = json.loads(next(self.directory.glob("*/refutation-search.json")).read_text())
-        self.assertEqual([item["repair_budget"] for item in search], [2, 1, 1])
-        self.assertIn("Repeated witness", search[1]["diagnostic"])
-        self.assertEqual(sum("¬ nfv_property" in goal for goal, _ in verifier.operations), 3)
-
-    def test_later_witness_preserves_model_and_is_the_only_published_witness(self):
-        class LaterWitness(FakeLean):
-            def prove(self, source, directory, proposition):
-                if "¬ nfv_property" in proposition and "(0 : Int)" in proposition:
-                    self.operations.append((proposition, source))
-                    return result("failed")
-                return super().prove(source, directory, proposition)
-        report = asyncio.run(run(
-            self.bundle, [self.claim], self.directory,
-            Chat([self.draft, self.witness, {**self.witness, "witness": {"x": 1}}]),
-            Limits(syntax_rounds=0, proof_rounds=0, proof_rounds_verif=0, num_refut=2),
-            LaterWitness(), backend="lean"))
-        self.assertEqual(report["properties"][0]["status"], REFUTED)
-        evidence = report["findings"][0]
-        validate_finding(evidence, self.bundle)
-        self.assertEqual(evidence["translation"]["witness"], {"x": 1})
-        self.assertEqual(evidence["counters"]["witness_attempts"], 2)
-        self.assertIn("/refutation-1/", evidence["evidence"])
-
-    def test_input_domain_cannot_exceed_remaining_verification_budget(self):
+    def test_positive_repairs_share_only_the_verification_budget_with_the_domain_check(self):
         class RepairPositive(FakeLean):
             def prove(self, source, directory, proposition):
-                if proposition == "nfv_goal" and "omega" in source:
-                    self.operations.append((proposition, source))
+                super().prove(source, directory, proposition)
+                marker = "positive" if proposition == "nfv_goal" else "domain"
+                return result("verified" if f"have {marker}" in source else "failed")
+        verifier = RepairPositive()
+        report = self.execute([self.draft, {"tactics": "have positive : True := by trivial\nomega"},
+                               {"tactics": "have domain : True := by trivial\nomega"}], verifier,
+                              limits=Limits(proof_rounds_verif=2))
+        self.assertEqual(report["properties"][0]["status"], VERIFIED, report["failures"])
+        proof = report["verified"][0]
+        self.assertEqual(proof["counters"]["verification_repairs"], 2)
+        self.assertEqual(proof["counters"]["proof_repairs"], 0)
+        self.assertEqual(proof["counters"]["witness_attempts"], 0)
+        validate_verification(proof, self.bundle)
+        self.assertEqual(sum(goal == "nfv_goal" for goal, _ in verifier.operations), 2)
+
+    def test_witness_and_whole_property_proofs_share_the_candidate_repair_budget(self):
+        class NegativeFailure(FakeLean):
+            def prove(self, source, directory, proposition):
+                super().prove(source, directory, proposition)
+                if proposition == "Not nfv_goal":
                     return result("failed")
-                return super().prove(source, directory, proposition)
-        verifier = RepairPositive(positive=True, domain=False)
-        report = asyncio.run(run(self.bundle, [self.claim], self.directory,
-                                 Chat([self.draft, {"tactics": "simp [nfv_goal]"}]),
-                                 Limits(syntax_rounds=0, proof_rounds_verif=1), verifier, backend="lean"))
-        self.assertEqual(report["properties"][0]["status"], INVALID)
-        self.assertEqual(sum(goal.startswith("∃") for goal, _ in verifier.operations), 1)
+                if "¬ nfv_property" in proposition:
+                    count = sum("¬ nfv_property" in goal for goal, _ in self.operations)
+                    return result("verified" if count > 1 else "failed")
+                return result("failed")
+        verifier = NegativeFailure()
+        report = self.execute([self.draft, self.witness, {"tactics": "omega"}, {"tactics": "omega"}],
+                              verifier, rounds=2)
+        self.assertEqual(report["properties"][0]["status"], EXHAUSTED)
+        self.assertEqual(sum("¬ nfv_property" in goal for goal, _ in verifier.operations), 2)
+        self.assertEqual(sum(goal == "Not nfv_goal" for goal, _ in verifier.operations), 2)
+
+    def test_later_witness_starts_fresh_and_duplicate_or_malformed_witnesses_consume_slots(self):
+        class LaterWitness(FakeLean):
+            def prove(self, source, directory, proposition):
+                checked = super().prove(source, directory, proposition)
+                if "¬ nfv_property" in proposition and "(0 : Int)" in proposition:
+                    return result("failed")
+                return checked
+        verifier = LaterWitness()
+        report = self.execute([
+            self.draft, self.witness, {"tactics": "have prior : True := by trivial\nomega"},
+            self.witness, {**self.witness, "witness": {"x": []}},
+            {**self.witness, "witness": {"x": 1}}],
+            verifier, limits=Limits(proof_rounds_verif=0, proof_rounds=1, num_refut=4))
+        self.assertEqual(report["properties"][0]["status"], REFUTED, report["failures"])
+        finding = report["findings"][0]
+        self.assertEqual(finding["counters"]["witness_attempts"], 4)
+        self.assertEqual(finding["counters"]["proof_repairs"], 1)
+        self.assertEqual(finding["translation"]["witness"], {"x": 1})
+        records = finding["refutation_log"]
+        self.assertEqual([len(record["checks"]) for record in records], [2, 0, 0, 2])
+        self.assertIn("Repeated witness", records[1]["diagnostic"])
+        self.assertNotIn("have prior", records[3]["checks"][0]["source"])
+        validate_finding(finding, self.bundle)
 
     def test_selects_backend_explicitly_without_environment_leaking_into_core_or_benchmarks(self):
         with patch.dict(os.environ, {"NFV_BACKEND": "lean"}):
@@ -273,13 +289,13 @@ assert formal_block("lean", "proof").startswith("```lean")
                     return result("failed")
                 return super().prove(source, directory, proposition)
         report = self.execute([self.draft, self.witness, {"tactics": "sorry"}], RepairWitness(), rounds=1)
-        self.assertEqual(report["properties"][0]["status"], EXHAUSTED)
+        self.assertEqual(report["properties"][0]["status"], INVALID)
         self.assertFalse(report["findings"])
 
     def test_infeasible_domain_and_inconsistent_displayed_witness_never_accept(self):
         for verifier, responses, diagnostic, status in (
             (FakeLean(positive=True, domain=False), [self.draft], "No feasible input", INVALID),
-            (FakeLean(witness=False), [self.draft, self.witness], "witness slots", EXHAUSTED)):
+            (FakeLean(witness=False), [self.draft, self.witness], "refutation did not succeed", EXHAUSTED)):
             with self.subTest(diagnostic=diagnostic):
                 report = self.execute(responses, verifier)
                 self.assertFalse(report["findings"])
@@ -304,11 +320,11 @@ assert formal_block("lean", "proof").startswith("```lean")
         self.assertEqual(report["properties"][0]["status"], EXHAUSTED)
         self.assertFalse(report["verified"])
 
-    def test_invalid_witness_slots_exhaust_without_accepting_bad_inputs(self):
+    def test_wrong_witness_keys_types_and_expressions_are_model_validation_failures(self):
         for witness in ({}, {"x": True}, {"x": []}, {"x": "by decide"}, {"x": 2**129}, {"x": 0, "y": 1}):
             with self.subTest(witness=witness):
                 report = self.execute([self.draft, {**self.witness, "witness": witness}])
-                self.assertEqual(report["properties"][0]["status"], EXHAUSTED)
+                self.assertEqual(report["properties"][0]["status"], INVALID)
                 self.assertFalse(report["findings"])
 
     def test_provenance_reserved_names_domain_and_whole_goal_are_replayed_before_publication(self):

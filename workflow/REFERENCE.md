@@ -17,8 +17,8 @@ checks and the [reviewer guide](README.md) for results and limitations.
 | `NFV_BACKEND` | `dafny` (default) or `lean`; selected verifier is installed automatically |
 | `NFV_REVIEW_BUDGETS` | Optional central JSON object of budget fields, shared by every reviewer backend and the nightly runner; overrides corresponding individual variables |
 | `NFV_SYNTAX_ROUNDS` | 6 repairs, maximum 20 |
-| `NFV_PROOF_ROUNDS_VERIF` | 5 positive-proof repairs, range 0..30 |
-| `NFV_PROOF_ROUNDS` | 10 total refutation-proof repairs, range 0..30 |
+| `NFV_PROOF_ROUNDS_VERIF` | 5 positive-proof repairs (Dafny annotations or Lean tactics), range 0..30 |
+| `NFV_PROOF_ROUNDS` | 10 total refutation-proof repairs across witness candidates, range 0..30 |
 | `NFV_NUM_REFUT` | Up to 5 distinct witness candidates, range 1..30 |
 | `NFV_VERIFIER_TIMEOUT` | 60 seconds per verifier call |
 | `NFV_MODEL_TIMEOUT` | 240 seconds per translation/repair response |

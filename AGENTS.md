@@ -145,9 +145,9 @@ the nightly benchmark selects either reviewer backend and defaults to Dafny.
   summarize or add to generated report text.
 - Default limits: at most 10 intended properties per PR, 6 draft repairs,
   5 positive-proof repairs and 5 witness slots sharing 10
-  annotation-only refutation repairs per property. Split refutation rounds
+  refutation repairs per property (Dafny annotations or Lean tactics). Split refutation rounds
   evenly, assigning remainders to earlier slots; keep each witness fixed within
-  its proof repairs and restart annotations for the next witness.
+  its proof repairs and restart proof annotations/tactics for the next witness.
   Reviewer backends share one `Limits` configuration, optionally controlled by
   `NFV_REVIEW_BUDGETS`. Dafny repairs annotations; Lean repairs tactics. Lean's
   domain/witness evidence shares its corresponding stage budget. Freeze resolved

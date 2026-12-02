@@ -223,8 +223,7 @@ def review_limits(env=None):
                 raise Abstain(f"{variable} must be a non-negative integer")
             values[field] = int(raw)
     try:
-        limits = Limits(**values)
-        return limits
+        return Limits(**values)
     except ValueError as exc:
         raise Abstain(str(exc)) from exc
 

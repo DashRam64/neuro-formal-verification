@@ -142,8 +142,10 @@ For either backend, `--phase refute` runs isolated refutation; use a separate
 output file. The core Lean `--phase both` path verifies first, then refutes the
 same frozen model if needed; it does not use the reviewer's additional
 domain/witness protocol. Core Dafny experiments use their own phase/search policy.
-Core and reviewer measurements are not interchangeable. Search budgets, including
-the two-round proof-repair cap, bound inference; unsuccessful proofs abstain.
+Core and reviewer measurements are not interchangeable. Core proof repair is
+capped at two rounds; the reviewer defaults to five verification repairs and ten
+refutation repairs across five witnesses for either backend. Unsuccessful proofs
+abstain.
 See the [paper artifact](../paper/README.md) for reproduction instructions.
 
 ### Manual diagnostic workflow

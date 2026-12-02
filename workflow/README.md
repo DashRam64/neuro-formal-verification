@@ -71,6 +71,7 @@ One `NFV_REVIEW_BUDGETS` repository JSON variable can set the same repair, witne
 and timeout limits for both backends and the benchmark; each run freezes its
 resolved configuration. Lean uses tactic-only proof repairs, with the separate
 input-domain/witness checks included in the corresponding stage's allowance.
+Syntax-repair limits are separate.
 
 Translation uses a bare-JSON stage protocol and backend-specific formal models.
 Input domains must be justified by captured source/specifications and
