@@ -140,7 +140,8 @@ class BenchmarkTests(unittest.TestCase):
     def abstention_report(self, case, status=INVALID):
         claim = select_properties(case["properties"], case["bundle"])[0]
         return {"schema": 3, "completed": True, "identity": case["bundle"]["identity"],
-                "limits": self.run_info["limits"], "errors": [], "findings": [], "verified": [],
+                "limits": self.run_info["limits"], "inference": self.run_info["inference"],
+                "errors": [], "findings": [], "verified": [],
                 "properties": [{"id": claim["id"], "status": status}],
                 "failures": [{"id": claim["id"], "reason": status, "diagnostic": "test abstention"}]}
 
@@ -381,7 +382,7 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual((summary["evaluated"], summary["not_evaluated"]), (5, 0))
         rendered = benchmark.render(summary)
         self.assertIn("Complete five-entry pilot", rendered)
-        self.assertIn("Evaluated **5/5**", rendered)
+        self.assertIn("Attempted **5/5**", rendered)
         self.assertNotIn("/206", rendered)
         self.assertIn("not a full-dataset accuracy estimate", rendered)
         api = PublicationAPI()
@@ -589,18 +590,78 @@ class BenchmarkTests(unittest.TestCase):
         submit.assert_called_once()
         self.assertEqual(submit.call_args.args[1], "benchmark_checkpoint")
 
-    def test_worker_inference_failure_keeps_partial_evidence_and_stops_the_shard(self):
+    def test_worker_inference_failures_are_terminal_and_do_not_stop_the_shard(self):
         output = self.directory / "worker"
         with patch.dict(os.environ, self.environment, clear=True), \
                 patch.object(benchmark, "audit", side_effect=InferenceFailure("Provider access denied")) as audit, \
-                patch.object(sandbox, "submit") as submit, self.assertRaises(InferenceFailure):
+                patch.object(sandbox, "submit") as submit, redirect_stderr(io.StringIO()), \
+                redirect_stdout(io.StringIO()):
             benchmark.worker(self.payload, output)
-        self.assertEqual(audit.call_count, 1)
+        self.assertEqual(audit.call_count, 8)
         result = cli.load(output / "results.json")
-        self.assertFalse(result["completed"])
-        self.assertEqual(result["rows"], [])
-        self.assertIn("Provider access denied", result["errors"][0])
-        submit.assert_not_called()
+        self.assertTrue(result["completed"])
+        self.assertEqual(len(result["rows"]), 8)
+        self.assertTrue(all(row["prediction"] == benchmark.INFRASTRUCTURE for row in result["rows"]))
+        self.assertEqual(result["errors"], [])
+        submit.assert_called_once()
+
+    def test_full_infrastructure_failure_sweep_is_settled_not_incomplete_or_abstained(self):
+        with patch.dict(os.environ, self.environment, clear=True), \
+                patch.object(benchmark, "audit", side_effect=InferenceFailure("No response was returned")), \
+                patch.object(sandbox, "submit"), redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            for shard in range(26):
+                benchmark.worker(self.prepared / "shards" / f"{shard}.json", self.evidence / f"s{shard}")
+        summary = benchmark.summarize(self.prepared, self.evidence, self.directory / "stats")
+        self.assertTrue(summary["completed"])
+        self.assertEqual(summary["attempted"], 206)
+        self.assertEqual(summary["evaluated"], 0)
+        self.assertEqual(summary["infrastructure_failures"], 206)
+        self.assertEqual(summary["not_evaluated"], 0)
+        self.assertEqual(summary["predictions"]["abstain"], 0)
+        self.assertEqual(summary["coverage"], 0)
+        self.assertEqual(summary["accuracy"], 0)
+        self.assertIsNone(summary["answered_accuracy"])
+        self.assertIn("Complete sweep with infrastructure failures", benchmark.render(summary))
+        first = cli.load(self.payload)["cases"][0]
+        artifact = self.evidence / "s0" / first["id"] / "infrastructure-failure.json"
+        changed = cli.load(artifact)
+        changed["input_sha256"] = "0" * 64
+        cli.save(artifact, changed)
+        with self.assertRaisesRegex(Abstain, "case-bound"):
+            benchmark.summarize(self.prepared, self.evidence, self.directory / "tampered")
+
+    def test_settled_native_failure_report_is_hash_bound_and_later_native_outcomes_count(self):
+        first = cli.load(self.payload)["cases"][0]
+        def fake_audit(path, *args, **kwargs):
+            directory = Path(path).parent
+            case = cli.load(directory / "input.json")
+            report = self.abstention_report(case)
+            if case["id"] == first["id"]:
+                claim = report["properties"][0]
+                report.update(properties=[], failures=[], errors=["empty response"],
+                              infrastructure_failures=[{"id": claim["id"], "kind": "inference",
+                                                        "diagnostic": "empty response"}])
+            cli.save(directory / "report.json", report)
+            if report["errors"]:
+                raise InferenceFailure("empty response")
+        for shard in range(1, 26):
+            self.write_shard(shard)
+        output = self.evidence / "s0"
+        with patch.dict(os.environ, self.environment, clear=True), \
+                patch.object(benchmark, "audit", side_effect=fake_audit), \
+                patch.object(sandbox, "submit"), redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            benchmark.worker(self.payload, output)
+        summary = benchmark.summarize(self.prepared, self.evidence, self.directory / "stats")
+        self.assertTrue(summary["completed"])
+        self.assertEqual((summary["evaluated"], summary["attempted"], summary["infrastructure_failures"]),
+                         (205, 206, 1))
+        self.assertEqual(summary["predictions"]["abstain"], 205)
+        report_path = output / first["id"] / "report.json"
+        report = cli.load(report_path)
+        report["errors"] = ["changed failure"]
+        cli.save(report_path, report)
+        with self.assertRaisesRegex(Abstain, "report changed"):
+            benchmark.summarize(self.prepared, self.evidence, self.directory / "tampered")
 
     @unittest.skipUnless(shutil.which("dafny"), "Requires real Dafny")
     def test_worker_malformed_proof_repair_abstains_and_runs_next_case(self):
@@ -968,7 +1029,7 @@ class BenchmarkTests(unittest.TestCase):
         for field in ("matrix", "predictions", "abstention_reasons", "errors",
                       "accuracy", "answered_accuracy", "coverage", "finished_at", "recorded_usage"):
             self.assertEqual(saved[field], summary[field])
-        self.assertIn("**Verdict counts:** correct=0, incorrect=0, abstain=206.",
+        self.assertIn("**Verdict counts:** correct=0, incorrect=0, abstain=206, infrastructure_failure=0.",
                       api.comments["discussion-1"][0]["body"])
         self.assertIn("**Operational failures:**", api.comments["discussion-1"][0]["body"])
         dashboard = api.dashboard_body()
@@ -1026,7 +1087,7 @@ class BenchmarkTests(unittest.TestCase):
 
     def test_card_renders_archived_metrics_safely_without_writes_or_inference(self):
         summary = benchmark.summarize(self.prepared, self.evidence, self.directory / "stats")
-        summary.update(completed=True, evaluated=206, not_evaluated=0, errors=[],
+        summary.update(completed=True, evaluated=206, attempted=206, not_evaluated=0, errors=[],
                        accuracy=150 / 206, answered_accuracy=150 / 160, coverage=160 / 206)
         summary["run"]["model"] = 'model <script>alert("x")</script> & "test"'
         api = PublicationAPI()
@@ -1057,7 +1118,7 @@ class BenchmarkTests(unittest.TestCase):
 
     def test_card_preserves_full_success_across_pilots_failures_attempts_and_replays(self):
         summary = benchmark.summarize(self.prepared, self.evidence, self.directory / "stats")
-        summary.update(completed=True, evaluated=206, not_evaluated=0, errors=[])
+        summary.update(completed=True, evaluated=206, attempted=206, not_evaluated=0, errors=[])
         summary["run"]["sweep_id"] = "123-2"
         summary["run"]["model"] = "retained-full-success"
         api = PublicationAPI()
@@ -1072,7 +1133,7 @@ class BenchmarkTests(unittest.TestCase):
             newer = copy.deepcopy(summary)
             newer["run"].update(run_id=run_id, sweep_id=f"{run_id}-{attempt}",
                                 total=total, model="must-not-replace")
-            newer.update(completed=completed, evaluated=total)
+            newer.update(completed=completed, evaluated=total, attempted=total)
             api.created_at[run_id] = (
                 "2026-11-01T00:00:00Z" if run_id == "122" else
                 "2026-11-13T03:00:00Z" if run_id == "123" else "2026-11-14T00:00:00Z")
@@ -1096,12 +1157,13 @@ class BenchmarkTests(unittest.TestCase):
             summary["run"]["total"] = total
             summary["completed"] = completed
             summary["evaluated"] = total
+            summary["attempted"] = total
             benchmark.publish(summary, api, REPO, "General")
             with self.assertRaisesRegex(Abstain, "No completed full"):
                 benchmark.benchmark_card(api, REPO, target)
             self.assertEqual(target.read_text(), "last deployed card")
         summary["run"]["total"] = 206
-        summary.update(completed=True, evaluated=206, errors=[])
+        summary.update(completed=True, evaluated=206, attempted=206, errors=[])
         benchmark.publish(summary, api, REPO, "General")
         benchmark.benchmark_card(api, REPO, target)
         self.assertIn("Precision (decisive accuracy): N/A", target.read_text())
@@ -1186,13 +1248,13 @@ class BenchmarkTests(unittest.TestCase):
 
     def test_archive_index_survives_year_boundary_and_backfills_cannot_replace_latest(self):
         summary = benchmark.summarize(self.prepared, self.evidence, self.directory / "stats")
-        summary.update(completed=True, evaluated=206, not_evaluated=0, errors=[])
+        summary.update(completed=True, evaluated=206, attempted=206, not_evaluated=0, errors=[])
         api = PublicationAPI()
 
         def publish(run_id, date, total=206, completed=True):
             run = {**summary["run"], "run_id": run_id, "sweep_id": f"{run_id}-1",
                    "total": total, "release_sha": run_id[-1] * 40}
-            current = {**summary, "run": run, "completed": completed, "evaluated": total}
+            current = {**summary, "run": run, "completed": completed, "evaluated": total, "attempted": total}
             api.created_at[run_id] = date
             benchmark.publish(current, api, REPO, "General")
 
@@ -1227,7 +1289,7 @@ class BenchmarkTests(unittest.TestCase):
 
     def test_old_attempt_and_partial_retry_do_not_downgrade_archived_success(self):
         summary = benchmark.summarize(self.prepared, self.evidence, self.directory / "stats")
-        summary.update(completed=True, evaluated=206, not_evaluated=0, errors=[])
+        summary.update(completed=True, evaluated=206, attempted=206, not_evaluated=0, errors=[])
         summary["run"] = {**summary["run"], "sweep_id": "123-2"}
         api = PublicationAPI()
         benchmark.publish(summary, api, REPO, "General")
@@ -1291,7 +1353,7 @@ class BenchmarkTests(unittest.TestCase):
 
     def test_new_successful_attempt_wins_but_replaying_older_statistics_does_not(self):
         summary = benchmark.summarize(self.prepared, self.evidence, self.directory / "stats")
-        summary.update(completed=True, evaluated=206, not_evaluated=0, errors=[])
+        summary.update(completed=True, evaluated=206, attempted=206, not_evaluated=0, errors=[])
         api = PublicationAPI()
         benchmark.publish(summary, api, REPO, "General")
         newer = copy.deepcopy(summary)

@@ -49,7 +49,7 @@ class ContinuationTests(unittest.TestCase):
         bench.save(directory / case["id"] / "input.json", case)
         bench.save(directory / case["id"] / "report.json", {
             "completed": True, "identity": case["bundle"]["identity"], "limits": self.run["limits"],
-            "errors": [], "findings": [], "verified": [],
+            "inference": self.run["inference"], "errors": [], "findings": [], "verified": [],
             "properties": [{"id": claim["id"], "status": INVALID}]})
 
     def usage(self, directory, prefix):
@@ -112,6 +112,31 @@ class ContinuationTests(unittest.TestCase):
             with self.subTest(overrides=overrides), self.assertRaises(Abstain):
                 self.prepare(**overrides)
             self.assertFalse(self.prepared.exists())
+
+    def test_terminal_infrastructure_failures_are_preserved_and_can_settle_retry_entries(self):
+        def fail(directory, case, run):
+            target = directory / case["id"]
+            (target / "report.json").unlink()
+            bench.save(target / "infrastructure-failure.json", {
+                "schema": 1, "kind": "nfv-infrastructure-failure",
+                "case_id": case["id"], "input_sha256": bench.digest(case),
+                "backend": "dafny", "limits": run["limits"], "inference": run["inference"],
+                "error_type": "InferenceFailure", "diagnostic": "empty response",
+                "report_sha256": None})
+            checkpoint = bench.load(directory / "results.json")
+            row = next(row for row in checkpoint["rows"] if row["id"] == case["id"])
+            row.update(prediction=bench.INFRASTRUCTURE, status="infrastructure failure")
+            bench.save(directory / "results.json", checkpoint)
+        fail(self.source / "evidence" / "shard-0", self.cases[0], self.run)
+        run, _ = self.prepare()
+        self.assertEqual(run["continuation"]["reused"], 3)
+        self.retry()
+        fail(self.root / "retry" / "shard-0", self.cases[3], run)
+        summary = self.finish()
+        self.assertTrue(summary["completed"])
+        self.assertEqual((summary["evaluated"], summary["attempted"], summary["infrastructure_failures"]),
+                         (3, 5, 2))
+        self.assertEqual(summary["not_evaluated"], 0)
 
     def test_tampered_pending_list_cannot_repeat_a_completed_entry(self):
         run, _ = self.prepare()

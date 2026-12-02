@@ -83,7 +83,7 @@ def prepare(source, output, repo, run_id, attempt, model, backend, control_sha, 
            "started_at": bench.now(),
            "continuation": {"source_run_id": old["run_id"], "source_sweep_id": old["sweep_id"],
                             "source_sha256": snapshot(source), "control_sha": control_sha,
-                            "reused": summary["evaluated"], "pending": len(pending),
+                            "reused": summary.get("attempted", summary["evaluated"]), "pending": len(pending),
                             "pending_sha256": bench.digest(pending)}}
     shutil.copytree(source / "prepared", output)
     manifest = bench.load(output / "manifest.json")
@@ -142,7 +142,7 @@ def finish(prepared, source, evidence, usage, output, workers_succeeded=True):
     old_summary = source_summary(source, output / "source-validation")
     expected_pending = {row["id"] for row in old_summary["rows"] if row["status"] == "not evaluated"}
     if (set(plan["pending"]) != expected_pending or plan["source_run"] != old_summary["run"]
-            or run["continuation"]["reused"] != old_summary["evaluated"]):
+            or run["continuation"]["reused"] != old_summary.get("attempted", old_summary["evaluated"])):
         raise Abstain("Continuation changed the set of already completed entries")
     old_paths = {bench.load(p)["shard"]: p for p in (source / "evidence").rglob("results.json")}
     new_paths = {}
@@ -172,9 +172,16 @@ def finish(prepared, source, evidence, usage, output, workers_succeeded=True):
                     raise Abstain("Continuation entry moved between shards")
                 seen.add(key)
                 case_dir = path.parent / key
+                if bench.load(case_dir / "input.json") != inputs[key]:
+                    raise Abstain("Continuation result changed its captured input")
+                if row["prediction"] == bench.INFRASTRUCTURE:
+                    bench.validate_infrastructure_failure(case_dir, inputs[key], run)
+                    if row["status"] != "infrastructure failure":
+                        raise Abstain("Infrastructure failure has a property-analysis status")
+                    continue
                 report = bench.load(case_dir / "report.json")
-                if (bench.load(case_dir / "input.json") != inputs[key]
-                        or report["limits"] != run["limits"]
+                if (report["limits"] != run["limits"]
+                        or report.get("inference") != run.get("inference")
                         or bench.prediction(report, inputs[key], backend=bench.run_backend(run))
                         != row["prediction"]
                         or report["properties"][0]["status"] != row["status"]):

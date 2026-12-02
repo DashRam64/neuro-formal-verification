@@ -268,7 +268,16 @@ jobs:
           CATEGORY: ${{ vars.NFV_DISCUSSION_CATEGORY || 'General' }}
         run: python -m nfv_workflow.benchmark publish --summary statistics/summary.json --repository "$GITHUB_REPOSITORY" --category "$CATEGORY"
       - name: Keep partial sweeps visibly unsuccessful
-        run: python -c "import json; from pathlib import Path; s=json.loads(Path('statistics/summary.json').read_text()); raise SystemExit(0 if s['completed'] else 'Partial benchmark sweep; inspect saved statistics and worker failures')"
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          s = json.loads(Path("statistics/summary.json").read_text())
+          if not s["completed"]:
+              raise SystemExit("Interrupted benchmark sweep; inspect saved statistics and worker failures")
+          if s.get("infrastructure_failures", 0):
+              raise SystemExit(f"Benchmark completed with {s['infrastructure_failures']} infrastructure failures; see published statistics")
+          PY
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         id: retain_statistics
         if: always()

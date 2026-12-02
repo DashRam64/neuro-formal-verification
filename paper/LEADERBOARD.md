@@ -28,8 +28,8 @@ assumption minimization disabled. Missing or different budgets are ineligible,
 not inferred from current defaults. Each tool/backend/model uses
 its **best historical completed full run**, selected by F1, then coverage and
 recency (with newer successful attempts breaking otherwise identical ties).
-Scores are never aggregated across runs or attempts. Partial runs, failed
-attempts and pilots cannot displace that result. The selected date, NFV commit
+Scores are never aggregated across runs or attempts. Partial runs,
+interrupted attempts and pilots cannot displace that result. The selected date, NFV commit
 and budgets remain visible; best historical scores do not measure only the
 latest implementation.
 The page and downloadable data retain only one selected result per
@@ -37,6 +37,14 @@ tool/backend/model configuration, with no run-history listing. Older runs,
 pilots and failures remain in Actions and the persistent Discussion archives.
 Raw verdict counts remain available in the downloadable data and linked
 statistics rather than the leaderboard table.
+Completion means every entry reached either a native outcome or a terminal
+infrastructure failure, not that every request succeeded. Infrastructure failures
+are shown separately, remain in the full 206-entry accuracy/coverage/F1 denominator,
+and are excluded from decisive accuracy; they are not formal abstentions.
+Such runs retain a failed Actions status even after publishing complete statistics.
+New runs record a shared request policy of 64,000 output tokens, including
+reasoning, at medium effort through the configured Copilot provider. Requested
+headroom does not establish that different providers honor the same output limit.
 
 Ranking uses **F1**, then decisive coverage and recency. For this benchmark,
 **recall = agreement** with inherited labels over all 206 entries and

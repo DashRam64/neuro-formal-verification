@@ -260,6 +260,9 @@ def audit(proposals_path, limits, followup_options=None, *, render_report=True, 
     if backend is not None:
         extra["backend"] = review_backend(backend)
     report = asyncio.run(run_general(bundle, proposals, output, model, limits, **extra))
+    if report.get("completed") is True and report.get("infrastructure_failures"):
+        from .outcomes import InfrastructureFailure
+        raise InfrastructureFailure("NFV infrastructure failure: " + "; ".join(report["errors"]))
     if report["errors"] or report.get("completed") is not True:
         raise Abstain("NFV audit incomplete: " + "; ".join(report["errors"] or ["analysis interrupted"]))
     summary = {"findings": len(report["findings"]), "verified": len(report.get("verified", [])),

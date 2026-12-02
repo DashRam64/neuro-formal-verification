@@ -290,7 +290,8 @@ Accepted verification predicts **correct**, accepted witnessed refutation
 predicts **incorrect**, otherwise **abstain**. Existing proof/model-validation
 and input-domain checks apply. Labels and identifying provenance are withheld
 from model requests. Exhausted annotation repairs abstain; provider/verifier
-infrastructure failures stop the worker. This benchmark omits presentation
+infrastructure failures are recorded separately and do not stop later entries.
+They are neither formal outcomes nor abstentions. This benchmark omits presentation
 inference, repository-context collection and optional minimization/fix follow-ups.
 
 The publisher revalidates native Dafny or Lean evidence before scoring label-matching decisive
@@ -298,18 +299,30 @@ predictions (accuracy) and decisive predictions (coverage) over all 206 entries.
 **Precision** means accuracy among decisive results, or **N/A** if none, not
 incorrect-class precision. Unevaluated entries stay in the denominator;
 interrupted sweeps publish **PARTIAL** statistics and remain unsuccessful.
+A sweep is complete once every entry has a native outcome or a terminal
+infrastructure failure. Statistics distinguish attempted entries, evaluated
+native outcomes, infrastructure failures and entries not evaluated. Infrastructure
+failures stay in the full accuracy/coverage/F1 denominator, but are excluded from
+decisive accuracy. Complete sweeps with infrastructure failures remain visibly
+unsuccessful in Actions after statistics and evidence have been archived.
 Transient model-service errors get at most four transport attempts with the same
 request and timeout; they do not consume additional proof-repair rounds. An
 empty-response error alone is not considered transient: a provider can bill its
 entire output-token allowance without returning a choice. Such errors fail
 immediately rather than repeating the paid request or becoming a property outcome.
-Persistent errors still stop the worker. Completed checkpoints are retained, but workers do not resume
+Both backends and every model request 64,000 output tokens, including reasoning,
+with medium reasoning effort through the unchanged configured Copilot provider;
+the run records this request policy separately from repair/time budgets.
+The requested cap does not guarantee equivalent provider-side output limits.
+Structural failures and interruptions still leave a genuinely incomplete sweep.
+Completed checkpoints are retained, but workers do not resume
 them automatically. With explicit approval for the exact unfinished count,
 dispatch with `resume_run_id=<original-run-id>` and `resume_entries=<count>`,
 the original model/backend, and empty `review_budgets` and `sample_seed`.
 Preparation revalidates the original Actions-owned inputs and native evidence
 before spending credits. Only unfinished entries run; completed abstentions
-also remain fixed. The reviewer release, properties and budgets stay frozen,
+and terminal infrastructure failures also remain fixed.
+The reviewer release, properties and budgets stay frozen,
 while a separate pinned selector handles continuation orchestration.
 The new run retains provenance, original failures, unchanged completed reports,
 and combined original/retry usage ledgers. Interrupted continuations remain

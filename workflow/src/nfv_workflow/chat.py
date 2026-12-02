@@ -6,6 +6,7 @@
 import os
 
 from copilot import CopilotClient, RuntimeConnection
+from copilot.session import ModelCapabilitiesOverride, ModelLimitsOverride
 
 from nfv.shared.copilot_client import CopilotChat, LLMResponse
 from nfv.shared.account import Account, AccountError, check_account
@@ -14,14 +15,32 @@ from .github import Abstain
 from .outcomes import InferenceFailure
 
 
+def inference_policy():
+    return {"requested_max_output_tokens": 64000, "reasoning_effort": "medium",
+            "provider_policy": "configured-copilot-provider"}
+
+
 class WorkflowChat(CopilotChat):
+    def _session_config(self):
+        policy = inference_policy()
+        config = super()._session_config()
+        if self._provider:
+            config["provider"] = {**self._provider,
+                                  "max_output_tokens": policy["requested_max_output_tokens"]}
+        return {**config, "reasoning_effort": policy["reasoning_effort"],
+                "model_capabilities": ModelCapabilitiesOverride(
+                    limits=ModelLimitsOverride(max_output_tokens=policy["requested_max_output_tokens"]))}
+
     async def ask(self, system: str, prompt: str, timeout: float = 180.0) -> LLMResponse:
         try:
-            return await super().ask(system, prompt, timeout=timeout)
+            response = await super().ask(system, prompt, timeout=timeout)
         except TimeoutError:
             raise
         except Exception as exc:
             raise InferenceFailure(f"Model inference failed: {exc}") from exc
+        if not response.text.strip():
+            raise InferenceFailure("Model inference failed: empty response")
+        return response
 
     async def start(self):
         if not self._provider and os.environ.get("GITHUB_ACTIONS") != "true":

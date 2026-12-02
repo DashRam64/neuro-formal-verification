@@ -43,6 +43,18 @@ class WorkflowChatTests(unittest.TestCase):
         sleep.assert_not_awaited()
         self.assertEqual(chat.usage.transport_retries, 0)
 
+    def test_blank_success_response_is_an_infrastructure_failure(self):
+        from nfv.shared.copilot_client import LLMResponse
+        from nfv_workflow.chat import WorkflowChat
+        from nfv_workflow.outcomes import InferenceFailure
+        chat = WorkflowChat(model="test-model")
+        chat._client = object()
+        with patch.object(chat, "_ask_once", new=AsyncMock(
+                return_value=LLMResponse(text=" \n ", model="test-model", elapsed_s=1))) as ask:
+            with self.assertRaisesRegex(InferenceFailure, "empty response"):
+                asyncio.run(chat.ask("system", "property"))
+        ask.assert_awaited_once()
+
     def test_provider_errors_fail_infrastructure_without_retrying_a_denial(self):
         from nfv_workflow.chat import WorkflowChat
         from nfv_workflow.outcomes import InferenceFailure
@@ -173,6 +185,8 @@ class WorkflowChatTests(unittest.TestCase):
         for request in requests:
             self.assertEqual(request["system_message"]["mode"], "replace")
             self.assertEqual(request["available_tools"], [])
-            self.assertEqual(request["provider"], provider)
+            self.assertEqual(request["provider"], {**provider, "max_output_tokens": 64000})
+            self.assertEqual(request["reasoning_effort"], "medium")
+            self.assertEqual(request["model_capabilities"].limits.max_output_tokens, 64000)
         client.get_auth_status.assert_not_called()
         client.list_models.assert_not_called()

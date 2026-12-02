@@ -93,6 +93,11 @@ safe-outputs:
               '.schema == 1 and .run.sweep_id == $sweep and .shard == $shard and
                (.run.backend // "dafny") == $backend and
                .completed == true and .errors == [] and (.rows | length) > 0' "$checkpoint"
+            infrastructure="$(jq '[.rows[] | select(.prediction == "infrastructure_failure")] | length' "$checkpoint")"
+            if [[ "$infrastructure" -gt 0 ]]; then
+              echo "::warning::Shard settled with $infrastructure infrastructure failures; the publisher will retain them and fail the sweep"
+              echo "Terminal infrastructure failures: $infrastructure" >> "$GITHUB_STEP_SUMMARY"
+            fi
 steps:
   - name: Validate frozen benchmark source pin
     env:

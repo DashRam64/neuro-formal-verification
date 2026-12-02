@@ -67,6 +67,14 @@ earlier slots; each witness also gets an initial check. Proof repairs cannot
 change the frozen model's computation, complete property or contracts, and each
 new witness is checked independently. The PR reviewer and nightly runner share
 these [configurable budgets](REFERENCE.md#repository-variables).
+Both paths request 64,000 output tokens (including reasoning) at medium reasoning
+effort, for every model and both backends, through the configured Copilot provider.
+This is requested headroom, not a guarantee that a provider honors the cap.
+The shared defaults remain 240 seconds per model call, 60 seconds per verifier
+call and 1,800 seconds per property. Empty responses are terminal infrastructure
+failures, not formal outcomes or unfinished work. They are not retried as
+transient errors; remaining properties or benchmark entries still run.
+Infrastructure failures retain evidence and make the workflow unsuccessful.
 One `NFV_REVIEW_BUDGETS` repository JSON variable can set the same repair, witness
 and timeout limits for both backends and the benchmark; each run freezes its
 resolved configuration. Lean uses tactic-only proof repairs, with the separate
