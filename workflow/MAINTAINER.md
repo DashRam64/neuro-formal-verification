@@ -255,6 +255,11 @@ allowance can help a proof without increasing the total repair ceiling, while
 fewer witness proposals reduce possible model calls. Compare witness allocation
 and model timeout separately against the default five-witness, 240-second
 profile using approved, identically seeded pilots before combining them.
+Manual dispatch accepts this JSON in `review_budgets` for that run only; empty
+input preserves repository configuration, and schedules always use repository
+settings. Preparation validates and freezes the resolved limits before inference;
+workers use the frozen manifest. Calibration does not require changing live
+reviewer variables or other queued runs.
 Keep both backends on the same candidate; do not special-case benchmark entries
 or change source/domain fidelity to improve scores. Only completed paired
 206-entry native runs establish F1, accuracy, precision, coverage and total AIC

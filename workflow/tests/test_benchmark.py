@@ -1440,8 +1440,12 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn('case "$NFV_BENCH_BACKEND" in', coordinator)
         self.assertIn('--backend "$NFV_BENCH_BACKEND"', coordinator)
         self.assertIn("backend: ${{ needs.prepare.outputs.backend }}", coordinator)
-        for name in ("NFV_PROOF_ROUNDS_VERIF", "NFV_NUM_REFUT", "NFV_REVIEW_BUDGETS", "NFV_MODEL_TIMEOUT"):
+        for name in ("NFV_PROOF_ROUNDS_VERIF", "NFV_NUM_REFUT", "NFV_MODEL_TIMEOUT"):
             self.assertIn(f"{name}: ${{{{ vars.{name} }}}}", coordinator)
+        self.assertIn('review_budgets:', coordinator)
+        self.assertIn("NFV_REVIEW_BUDGETS: ${{ github.event_name == 'workflow_dispatch' && "
+                      "inputs.review_budgets || vars.NFV_REVIEW_BUDGETS }}", coordinator)
+        self.assertNotIn("inputs.review_budgets", worker)
         self.assertIn('options: ["gpt-5.6-sol", "gpt-6.2-sol", "claude-opus-5.5"]', coordinator)
         for schedule, model in (("17 8 * * *", "gpt-5.6-sol"),
                                 ("17 9 * * *", "gpt-6.2-sol"),

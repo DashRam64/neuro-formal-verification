@@ -16,11 +16,12 @@ from unittest.mock import AsyncMock, patch
 
 from nfv.shared.config import LEAN_PATH
 from nfv_workflow import cli, lean_review
-from nfv_workflow.general import Limits, run, validate_finding, validate_verification
+from nfv_workflow.general import LANGUAGE_GUIDES, Limits, run, validate_finding, validate_verification
 from nfv_workflow.github import Abstain
 from nfv_workflow.outcomes import EXHAUSTED, INVALID, REFUTED, VERIFIED
 from nfv_workflow.presentation import refresh, validate_artifact
 from nfv_workflow.publish import render
+from test_general import SOURCES, fixture as source_fixture
 
 
 def fixture(holds=False):
@@ -106,6 +107,36 @@ class LeanReviewTests(unittest.TestCase):
                                limits or Limits(syntax_rounds=0, proof_rounds=rounds,
                                                 proof_rounds_verif=0, num_refut=1),
                                verifier or FakeLean(), backend="lean"))
+
+    def test_all_supported_source_languages_share_the_native_lean_review_path(self):
+        self.assertEqual(set(SOURCES), set(LANGUAGE_GUIDES))
+        for language in SOURCES:
+            with self.subTest(language=language):
+                bundle, claim, original = source_fixture(language)
+                path = claim["path"]
+                lines = bundle["sources"][path]["text"].splitlines()
+                first, last = original["source_span"]
+                tags = [f"-- src: {path}:{number} | {lines[number - 1].strip()}"
+                        for number in range(first, last + 1)]
+                draft = {**original, "entry_point": "ReviewEntry",
+                         "parameters": [{"name": "n", "type": "Int"}], "result_type": "Int",
+                         "model": "-- synth: bundled library\nimport Std\n" + tags[0]
+                                  + "\ndef ReviewEntry (n : Int) : Int :=\n"
+                                  + "\n".join(tags[1:]) + "\n  n + 1\n",
+                         "assumptions": [{"clause": "n >= 0", "description": "Modeled nonnegative count",
+                                          "origin": "inferred", "optional": False}],
+                         "source_notes": []}
+                draft.pop("witness")
+                chat = Chat([draft, {"witness": {"n": 0}, "explanation": "The result includes one extra increment."}])
+                report = asyncio.run(run(
+                    bundle, [claim], self.directory, chat,
+                    Limits(syntax_rounds=0, proof_rounds_verif=0, proof_rounds=0, num_refut=1),
+                    FakeLean(), backend="lean"))
+                self.assertEqual(report["properties"][0]["status"], REFUTED, report["failures"])
+                self.assertEqual(chat.prompts[0]["source_context"]["language_semantics"],
+                                 LANGUAGE_GUIDES[language])
+                self.assertEqual(report["findings"][0]["candidate"]["language"], language)
+                validate_finding(report["findings"][0], bundle)
 
     def test_verification_and_refutation_budgets_are_independent_and_split_remainder_first(self):
         verifier = FakeLean(witness=False)

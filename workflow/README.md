@@ -80,7 +80,10 @@ allowance without new diagnostic information. Lean's checked value interface
 supports integers, booleans, strings, nested lists, optional values, products
 and tagged alternatives; concrete JSON witnesses use the same structure.
 Representations must preserve relevant source semantics, including exceptions
-and type distinctions. Unsupported semantics still fail explicitly.
+and type distinctions. Both backends use the same source-language selection,
+captured context and language-specific semantics guidance for C, C++, Java,
+C#, Go, JavaScript, TypeScript, Python and Rust. Unsupported semantics still
+fail explicitly; neither backend assumes Python semantics for another language.
 
 Translation uses a bare-JSON stage protocol and backend-specific formal models.
 Input domains must be justified by captured source/specifications and

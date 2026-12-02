@@ -28,6 +28,10 @@ on:
         description: Repeatable label-blind five-entry pilot sample (empty uses fresh randomness)
         type: string
         default: ""
+      review_budgets:
+        description: Per-run NFV_REVIEW_BUDGETS JSON (empty preserves repository configuration)
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -111,7 +115,7 @@ jobs:
           NFV_RELEASE_SHA: ${{ steps.source.outputs.release_sha }}
           NFV_MODEL: ${{ steps.source.outputs.model }}
           NFV_BENCH_BACKEND: ${{ steps.source.outputs.backend }}
-          NFV_REVIEW_BUDGETS: ${{ vars.NFV_REVIEW_BUDGETS }}
+          NFV_REVIEW_BUDGETS: ${{ github.event_name == 'workflow_dispatch' && inputs.review_budgets || vars.NFV_REVIEW_BUDGETS }}
           NFV_SYNTAX_ROUNDS: ${{ vars.NFV_SYNTAX_ROUNDS }}
           NFV_PROOF_ROUNDS: ${{ vars.NFV_PROOF_ROUNDS }}
           NFV_PROOF_ROUNDS_VERIF: ${{ vars.NFV_PROOF_ROUNDS_VERIF }}
