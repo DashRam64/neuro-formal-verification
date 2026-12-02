@@ -53,8 +53,11 @@ def validate_options(caps, timeout):
         raise Abstain("Probe permits one or two distinct 16k/32k/64k caps and a 240..600 second deadline")
 
 
-async def replay(chat, request, cap, timeout):
+async def replay(chat, request, cap, timeout, protocol="sdk"):
     provider = {**chat._provider, "max_output_tokens": cap}
+    if protocol == "anthropic-sdk":
+        provider["type"] = "anthropic"
+        provider.pop("wire_api", None)
     session = await chat._client.create_session(
         model="claude-opus-5.5", reasoning_effort="medium", available_tools=[],
         system_message={"mode": "replace", "content": request["system"]}, provider=provider)
@@ -72,7 +75,7 @@ async def replay(chat, request, cap, timeout):
     unsubscribe = session.on(event_received)
     started = time.monotonic()
     result = {"session_id": request["session_id"], "max_output_tokens": cap,
-              "reasoning_effort": "medium", "timeout_seconds": timeout,
+              "protocol": protocol, "reasoning_effort": "medium", "timeout_seconds": timeout,
               "system_sha256": request["system_sha256"], "prompt_sha256": request["prompt_sha256"],
               "usage_events": usage, "error": None}
     try:
@@ -176,11 +179,12 @@ async def run(payload_path, output, caps, timeout, protocol="sdk"):
                "caps": caps, "timeout_seconds": timeout, "protocol": protocol, "rows": []}
     save(output / "summary.json", summary)
     context = (WorkflowChat(model="claude-opus-5.5", concurrency=1, provider=awf_provider())
-               if protocol == "sdk" else nullcontext(None))
+               if protocol in ("sdk", "anthropic-sdk") else nullcontext(None))
     async with context as chat:
         for index, request in enumerate(payload["requests"]):
             for cap in caps:
-                result = (await replay(chat, request, cap, timeout) if protocol == "sdk" else
+                result = (await replay(chat, request, cap, timeout, protocol)
+                          if protocol in ("sdk", "anthropic-sdk") else
                           await asyncio.to_thread(replay_http, request, cap, timeout, protocol))
                 directory = output / f"{index}-{cap}"
                 save(directory / "response.json", result)
@@ -223,7 +227,8 @@ def main():
     execute.add_argument("--out", required=True)
     execute.add_argument("--caps", required=True)
     execute.add_argument("--timeout", type=int, default=600)
-    execute.add_argument("--protocol", choices=("sdk", "completion-tokens", "anthropic"), default="sdk")
+    execute.add_argument("--protocol", choices=(
+        "sdk", "completion-tokens", "anthropic", "anthropic-sdk"), default="sdk")
     args = parser.parse_args()
     caps = json.loads(args.caps)
     validate_options(caps, args.timeout)

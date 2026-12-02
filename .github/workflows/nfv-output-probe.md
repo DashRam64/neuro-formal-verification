@@ -99,7 +99,7 @@ steps:
       name: e4f30e13-agent
       path: ${{ runner.temp }}/probe-second
   - uses: actions/download-artifact@v8.0.1
-    if: inputs.protocol != 'sdk'
+    if: inputs.protocol == 'completion-tokens' || inputs.protocol == 'anthropic'
     with:
       github-token: ${{ github.token }}
       run-id: 46849958112
@@ -115,7 +115,7 @@ steps:
       payload="$RUNNER_TEMP/gh-aw/nfv-probe/requests.json"
       wire=()
       case "$PROTOCOL" in
-        sdk) ;;
+        sdk|anthropic-sdk) ;;
         completion-tokens|anthropic) wire=(--wire-from "$RUNNER_TEMP/probe-wire") ;;
         *) echo "::error::Unsupported diagnostic protocol"; exit 1 ;;
       esac
@@ -157,3 +157,5 @@ The completion-token variant replays the preceding first-turn wire bodies,
 changing only `max_tokens` to `max_completion_tokens`, without SDK continuation.
 The native Anthropic variant preserves the saved system and user content,
 requesting adaptive thinking at medium effort through `/v1/messages`.
+The native SDK variant selects the SDK's Anthropic provider with the same
+explicit output cap and medium effort, rather than replaying raw HTTP bodies.

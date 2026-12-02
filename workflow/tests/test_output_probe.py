@@ -74,6 +74,33 @@ class OutputProbeTests(unittest.TestCase):
             self.assertEqual(call.kwargs["available_tools"], [])
         self.assertNotIn("max_output_tokens", provider)
 
+    def test_native_sdk_override_keeps_the_same_prompt_and_explicit_cap(self):
+        events = []
+        class Session:
+            def on(self, callback):
+                events.append(callback)
+                return lambda: None
+            async def send_and_wait(self, prompt, timeout):
+                self.prompt, self.timeout = prompt, timeout
+            async def disconnect(self):
+                pass
+        session = Session()
+        client = SimpleNamespace(create_session=AsyncMock(return_value=session))
+        provider = {"type": "openai", "base_url": "http://api-proxy:10002",
+                    "wire_api": "responses", "api_key": "placeholder"}
+        chat = SimpleNamespace(_provider=provider, _client=client)
+        request = {"session_id": "original", "system": "system", "prompt": "prompt",
+                   "system_sha256": "system-hash", "prompt_sha256": "prompt-hash"}
+        asyncio.run(replay(chat, request, 32000, 240, "anthropic-sdk"))
+        passed = client.create_session.call_args.kwargs
+        self.assertEqual(passed["provider"], {"type": "anthropic",
+                         "base_url": "http://api-proxy:10002", "api_key": "placeholder",
+                         "max_output_tokens": 32000})
+        self.assertEqual(passed["reasoning_effort"], "medium")
+        self.assertEqual(session.prompt, request["prompt"])
+        self.assertEqual(session.timeout, 240)
+        self.assertEqual(provider["type"], "openai")
+
     def test_wire_probe_changes_only_the_limit_field_and_makes_one_http_request(self):
         body = {"model": "claude-opus-5.5", "messages": [
             {"role": "system", "content": "system"}, {"role": "user", "content": "prompt"}],

@@ -16,7 +16,7 @@ on:
       protocol:
         description: SDK control or exact wire replay with only the completion-limit field changed
         type: choice
-        options: ["sdk", "completion-tokens", "anthropic"]
+        options: ["sdk", "completion-tokens", "anthropic", "anthropic-sdk"]
         default: "sdk"
 permissions:
   contents: read
