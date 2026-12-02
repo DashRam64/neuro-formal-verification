@@ -113,6 +113,8 @@ jobs:
           NFV_BENCH_BACKEND: ${{ steps.source.outputs.backend }}
           NFV_SYNTAX_ROUNDS: ${{ vars.NFV_SYNTAX_ROUNDS }}
           NFV_PROOF_ROUNDS: ${{ vars.NFV_PROOF_ROUNDS }}
+          NFV_PROOF_ROUNDS_VERIF: ${{ vars.NFV_PROOF_ROUNDS_VERIF }}
+          NFV_NUM_REFUT: ${{ vars.NFV_NUM_REFUT }}
           NFV_VERIFIER_TIMEOUT: ${{ vars.NFV_VERIFIER_TIMEOUT }}
           NFV_PROPERTY_SECONDS: ${{ vars.NFV_PROPERTY_SECONDS }}
           NFV_BENCH_ENTRIES: ${{ github.event_name == 'workflow_dispatch' && inputs.entries || '206' }}

@@ -20,7 +20,7 @@ from nfv_workflow.github import Abstain
 from nfv_workflow.outcomes import InferenceFailure
 from nfv_workflow.publish import fenced, render, text
 from test_analysis import Verifier as NativeVerifier, success
-from test_general import Chat, fixture
+from test_general import Chat, fixture, refutation_limits
 
 
 class Verifier:
@@ -54,7 +54,7 @@ class FollowupTests(unittest.TestCase):
         translation["model"] = with_postconditions(translation["model"], "Target",
                                                   translation["original_ensures"])
         self.report = asyncio.run(run(self.bundle, [self.claim], self.directory / "native",
-                                      Chat([translation]), Limits(proof_rounds=0), NativeVerifier()))
+                                      Chat([translation]), refutation_limits(proof_rounds=0), NativeVerifier()))
         self.assertEqual(len(self.report["findings"]), 1, self.report)
         self.finding = self.report["findings"][0]
         base = followups.positive_model(self.finding)

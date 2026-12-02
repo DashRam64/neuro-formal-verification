@@ -22,7 +22,6 @@ import re
 import sys
 import time
 import uuid
-from nfv.shared.config import validate_proof_rounds
 
 from .cli import audit, audit_limits, load, save
 from .general import Limits, select_properties, validate_finding, validate_verification
@@ -112,7 +111,6 @@ def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None,
     if not all(re.fullmatch(r"[1-9]\d*", str(value)) for value in (run_id, attempt)):
         raise Abstain("Expected positive Actions run and attempt IDs")
     limits = replace(limits or audit_limits(), minimize_assumptions=False)
-    validate_proof_rounds(limits.proof_rounds)
     if SHARD_SIZE * (limits.entry_seconds + 3 * limits.verifier_timeout) > 330 * 60:
         raise Abstain("PR-review time limits exceed the benchmark worker's six-hour job budget")
     data = load(dataset)

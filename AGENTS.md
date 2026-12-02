@@ -143,8 +143,11 @@ the nightly benchmark selects either reviewer backend and defaults to Dafny.
   generated NFV reports or claim historical backlinks have been erased.
 - Only the workflow analysis entrypoint and `nfv-workflow evaluate` decide acceptance; agents never edit,
   summarize or add to generated report text.
-- Limits: at most 10 intended properties per PR, 6 syntax repairs and 2
-  proof repairs per property (Dafny annotation-only; Lean tactic-only).
+- Default limits: at most 10 intended properties per PR, 6 draft repairs,
+  5 positive-proof repairs and 5 witness slots sharing 10
+  refutation repairs per property (Dafny annotations or Lean tactics). Split refutation rounds
+  evenly, assigning remainders to earlier slots; keep each witness fixed within
+  its proof repairs and restart proof annotations/tactics for the next witness.
 - Do not modify the dataset or retained results in `paper/data` and
   `paper/results`; they are checksum-pinned and marked `-text` in
   `.gitattributes`. Public docs must not reveal private provenance; keep model

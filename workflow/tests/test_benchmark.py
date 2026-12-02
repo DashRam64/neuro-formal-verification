@@ -25,7 +25,7 @@ from nfv_workflow.general import Limits, run, select_properties
 from nfv_workflow.github import Abstain
 from nfv_workflow.outcomes import EXHAUSTED, INVALID, REFUTED, VERIFIED, InferenceFailure
 from nfv.shared.config import LEAN_PATH
-from test_general import Chat, fixture
+from test_general import Chat, fixture, refutation_limits
 from test_lean_review import Chat as LeanChat, FakeLean, fixture as lean_fixture
 
 
@@ -186,7 +186,7 @@ class BenchmarkTests(unittest.TestCase):
             verifier = ProofVerifier(positive, negative)
         with redirect_stdout(io.StringIO()):
             report = asyncio.run(run(case["bundle"], case["properties"], self.directory / uuid.uuid4().hex,
-                                     Chat([translation]), Limits(proof_rounds=0, minimize_assumptions=False),
+                                     Chat([translation]), refutation_limits(proof_rounds=0, minimize_assumptions=False),
                                      verifier))
         return case, report, verifier
 
@@ -208,7 +208,7 @@ class BenchmarkTests(unittest.TestCase):
             report = asyncio.run(run(
                 case["bundle"], case["properties"], self.directory / "lean",
                 LeanChat([draft] if positive else [draft, witness]),
-                Limits(proof_rounds=0, minimize_assumptions=False), verifier, backend="lean"))
+                refutation_limits(proof_rounds=0, minimize_assumptions=False), verifier, backend="lean"))
         return case, report, verifier
 
     def test_native_lean_verification_refutation_and_backend_binding(self):
@@ -317,6 +317,17 @@ class BenchmarkTests(unittest.TestCase):
             self.assertNotIn("repository_context", case["bundle"])
         self.assertEqual(hashlib.sha256(self.dataset.read_bytes()).hexdigest(), self.dataset_hash)
         self.assertEqual(len(cli.load(self.prepared / "shards/25.json")["cases"]), 6)
+
+    def test_preparation_freezes_pr_review_verification_and_witness_budgets(self):
+        prepared = self.directory / "budget-inputs"
+        with patch.dict(os.environ, {"NFV_PROOF_ROUNDS_VERIF": "7", "NFV_PROOF_ROUNDS": "11",
+                                     "NFV_NUM_REFUT": "3"}):
+            run = benchmark.prepare(self.dataset, prepared, RELEASE, "test-model", REPO, 1, 1, count=5)
+        manifest, _ = benchmark.prepared_cases(prepared)
+        limits = Limits(**manifest["run"]["limits"])
+        self.assertEqual((limits.proof_rounds_verif, limits.proof_rounds, limits.num_refut), (7, 11, 3))
+        self.assertEqual(manifest["run"], run)
+        self.assertFalse(limits.minimize_assumptions)
 
     def test_preparation_shuffles_class_leaking_dataset_order(self):
         with patch.object(benchmark.random.SystemRandom, "shuffle") as shuffle:
@@ -582,7 +593,7 @@ class BenchmarkTests(unittest.TestCase):
         translation["model"] = translation["model"].replace(
             "// synth: modeled contract or structural syntax\n    invariant r == i\n", "")
         later = {**case, "id": case["id"][:-1] + ("0" if case["id"][-1] != "0" else "1")}
-        limits = Limits(proof_rounds=1, minimize_assumptions=False)
+        limits = refutation_limits(proof_rounds=1, minimize_assumptions=False)
         payload = self.directory / "two-cases.json"
         cli.save(payload, {"run": {**self.run_info, "limits": asdict(limits)},
                            "shard": 0, "cases": [case, later]})
@@ -1404,6 +1415,8 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIn("WORKFLOW_SHA: ${{ github.sha }}", coordinator)
         self.assertNotIn("vars.NFV_MODEL", coordinator)
         self.assertIn("NFV_MODEL: ${{ steps.source.outputs.model }}", coordinator)
+        for name in ("NFV_PROOF_ROUNDS_VERIF", "NFV_NUM_REFUT"):
+            self.assertIn(f"{name}: ${{{{ vars.{name} }}}}", coordinator)
         self.assertIn('options: ["dafny", "lean"]', coordinator)
         self.assertIn('default: "dafny"', coordinator)
         self.assertIn("inputs.backend || vars.NFV_BENCH_BACKEND || 'dafny'", coordinator)

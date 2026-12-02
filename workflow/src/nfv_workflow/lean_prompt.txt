@@ -85,10 +85,17 @@ escapes. A failed proof is inconclusive, never a source bug.
 Verification additionally requires a kernel proof of a nonempty input domain.
 Refutation requires BOTH Not nfv_goal and a separate proof that the displayed
 concrete witness satisfies nfv_domain and violates the complete nfv_property.
+Defaults allow five verification repairs, shared with the input-domain check,
+then up to five distinct witnesses sharing ten refutation repairs evenly.
+Each witness starts with fresh tactics; its repair allowance covers both the
+witness proof and the whole-property refutation. Initial checks are additional.
+Only a separate WITNESS request may change the witness, never a proof repair.
 
 WITNESS stage: return ONLY {"witness":{"x":0},"explanation":"source-oriented failure sketch",
 "presentation":{...optional source presentation...}}. Every input gets one
 type-correct concrete JSON integer, Boolean or list, never a Lean expression.
+Choose a witness different from every previous_attempts entry. Earlier
+diagnostics are feedback, not permission to change the frozen model or domain.
 Do not change any frozen fields. Failure prose refers to actual source
 conditions/calls, not model-only flags; counterexamples are not execution traces.
 Optional presentation has exactly inputs, failure, explanation. Each witness

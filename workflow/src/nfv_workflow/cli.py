@@ -194,13 +194,13 @@ def submission(path):
 
 
 BUDGET_VARIABLES = (("NFV_SYNTAX_ROUNDS", "syntax_rounds"), ("NFV_PROOF_ROUNDS", "proof_rounds"),
+                    ("NFV_PROOF_ROUNDS_VERIF", "proof_rounds_verif"), ("NFV_NUM_REFUT", "num_refut"),
                     ("NFV_VERIFIER_TIMEOUT", "verifier_timeout"), ("NFV_PROPERTY_SECONDS", "entry_seconds"))
 
 
 def audit_limits(env=None):
     """Repair/time budget from trusted-step environment variables; unset or empty keeps defaults."""
     from .general import Limits
-    from nfv.shared.config import validate_proof_rounds
     env = os.environ if env is None else env
     values = {}
     for variable, field in BUDGET_VARIABLES:
@@ -210,9 +210,7 @@ def audit_limits(env=None):
                 raise Abstain(f"{variable} must be a non-negative integer")
             values[field] = int(raw)
     try:
-        limits = Limits(**values)
-        validate_proof_rounds(limits.proof_rounds)
-        return limits
+        return Limits(**values)
     except ValueError as exc:
         raise Abstain(str(exc)) from exc
 
@@ -314,7 +312,9 @@ def main(argv=None):
     p.add_argument("--model", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--syntax-rounds", type=int, default=6)
-    p.add_argument("--proof-rounds", type=int, choices=(0, 1, 2), default=2)
+    p.add_argument("--proof-rounds", type=int, default=10)
+    p.add_argument("--proof-rounds-verif", type=int, default=5)
+    p.add_argument("--num-refut", type=int, default=5)
     p.add_argument("--verifier-timeout", type=int, default=60)
     followup_arguments(p)
     p = commands.add_parser("check", help="Offline strict scalar-path checking; no inference or publication")
@@ -329,7 +329,9 @@ def main(argv=None):
     p.add_argument("--mode", choices=("general", "scalar"), default="general")
     p.add_argument("--model", default=os.environ.get("NFV_MODEL", ""))
     p.add_argument("--syntax-rounds", type=int, default=6)
-    p.add_argument("--proof-rounds", type=int, choices=(0, 1, 2), default=2)
+    p.add_argument("--proof-rounds", type=int, default=10)
+    p.add_argument("--proof-rounds-verif", type=int, default=5)
+    p.add_argument("--num-refut", type=int, default=5)
     p.add_argument("--verifier-timeout", type=int, default=60)
     followup_arguments(p)
     p = commands.add_parser("audit", help="Agent-sandbox run on the trusted bundle; writes a PR review")
@@ -395,7 +397,8 @@ def main(argv=None):
                                               output=Path(args.out).parent)))
         elif args.command == "run":
             from .general import Limits
-            limits = Limits(args.syntax_rounds, args.proof_rounds, args.verifier_timeout)
+            limits = Limits(args.syntax_rounds, args.proof_rounds, args.verifier_timeout,
+                            proof_rounds_verif=args.proof_rounds_verif, num_refut=args.num_refut)
             options = followup_options(args)
             extra = {"followup_options": options} if options is not None else {}
             if args.backend is not None:
@@ -418,7 +421,8 @@ def main(argv=None):
             save(output / "proposals.json", proposals)
             if args.mode == "general":
                 from .general import Limits
-                limits = Limits(args.syntax_rounds, args.proof_rounds, args.verifier_timeout)
+                limits = Limits(args.syntax_rounds, args.proof_rounds, args.verifier_timeout,
+                                proof_rounds_verif=args.proof_rounds_verif, num_refut=args.num_refut)
                 options = followup_options(args)
                 extra = {"followup_options": options} if options is not None else {}
                 if args.backend is not None:
