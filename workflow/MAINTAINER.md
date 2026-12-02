@@ -243,6 +243,9 @@ Distinguish these from malformed proof or witness JSON after model freezing.
 Lean retains format diagnostics and charges retries to that stage's existing
 allowance. An explicit unproved response ends only the current proof search;
 it cannot substitute for kernel-checked verification, domain or witness evidence.
+Prefer faithful transparent sequence encodings when opaque string operations
+need lemmas outside bundled Std; preserve the source language's Unicode or
+code-unit semantics rather than introducing an unsupported ASCII restriction.
 
 An efficiency candidate retains the default repair, verifier-call and
 per-property ceilings but uses two witness candidates, allocating five of the

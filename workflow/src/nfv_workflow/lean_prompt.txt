@@ -61,7 +61,7 @@ results nor assume unknown effectful calls repeat the same result. Numeric
 abstractions must preserve the operations and comparisons used by this property,
 including rounding/overflow where relevant; disclose and justify them rather
 than introducing heavyweight encodings irrelevant to the source.
-Use String, nested List, Option, Prod and Sum when the captured source requires
+The value interface supports String, nested List, Option, Prod and Sum when the captured source requires
 strings, nested collections, optional values, tuples or tagged alternatives.
 Do not refuse merely because an input/result is not an integer or a flat list.
 Disclose the representation and preserve all source distinctions used by the
@@ -72,6 +72,19 @@ rather than silently excluding them. Native types are not a certificate that
 Lean and source operations have identical semantics. Source-derived helpers
 must preserve relevant differences. Float semantics and general dynamic
 objects still need faithful models, not arbitrary integer replacements.
+Do not substitute ASCII-only predicates or input assumptions for a source's
+Unicode behavior without justification from the captured contract or computation.
+Disclosing omitted documented inputs does not justify omitting them.
+
+Choose proof-friendly, transparent computation within bundled Std before freezing.
+For string/sequence algorithms, lists of source characters, bytes, code units or
+code points with structural helpers can expose List.take/drop/append/length
+lemmas and induction. Select the encoding according to the source language,
+preserving all observable operations and its full documented domain. Lean
+String/Substring operations can instead require UTF-8 implementation proofs
+and lemmas unavailable without Batteries or Mathlib. Do not assume those
+external lemmas exist; use a faithful transparent encoding when appropriate.
+Proof convenience never justifies changing the property or input domain.
 Explicit translation failures share the bounded draft-repair allowance with
 syntax/type errors; an identical repeated refusal stops further draft calls.
 After reconsidering a refused draft, repeat its failure diagnostic verbatim
