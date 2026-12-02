@@ -89,7 +89,12 @@ Translation uses a bare-JSON stage protocol and backend-specific formal models.
 Input domains must be justified by captured source/specifications and
 disclosed, not inferred from desired proof outcomes. Frozen proof repairs return
 only Dafny annotation insertions or Lean tactics; neither can change computation
-or contracts.
+or contracts. Lean can explicitly end an unsuccessful proof search as unproved;
+this is not evidence for either conclusion. An unproved verification attempt
+proceeds to independent witness and refutation checks. Malformed Lean JSON
+consumes the current stage's existing draft, proof-repair or witness allowance,
+with the response and diagnostic retained; it never reopens a frozen model
+or grants extra calls.
 
 For Dafny refutations, it tries to **minimize the failure condition** by removing
 dispensable assumptions with rechecks and seeking a shorter, separately proved

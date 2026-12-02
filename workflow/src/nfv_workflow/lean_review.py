@@ -262,7 +262,15 @@ async def run_property(claim, bundle, chat, directory, limits, verifier=None):
                 record[field] = getattr(response, field)
         transcript.append(record)
         save(directory / "model-transcript.json", transcript)
-        return json_answer(response.text, draft=stage in ("translation", "syntax-repair"))
+        try:
+            return json_answer(response.text, draft=stage in ("translation", "syntax-repair"))
+        except json.JSONDecodeError as exc:
+            diagnostic = "Response must be a single JSON object without surrounding prose: " + str(exc)
+            save(directory / "response-errors" / f"{len(transcript)}.json",
+                 {"stage": stage, "diagnostic": diagnostic})
+            if stage in ("translation", "syntax-repair"):
+                return {"response_error": diagnostic}
+            raise
 
     declined = set()
     draft = await ask("translation", {"instruction": "Translate the whole selected property into Lean.",
@@ -271,6 +279,8 @@ async def run_property(claim, bundle, chat, directory, limits, verifier=None):
         budget()
         repeated_refusal = False
         try:
+            if isinstance(draft, dict) and set(draft) == {"response_error"}:
+                raise Abstain(str(draft["response_error"]))
             if isinstance(draft, dict) and draft.get("failure") == INVALID:
                 diagnostic = str(draft.get("diagnostic", "No usable model was produced"))
                 repeated_refusal = diagnostic in declined
@@ -345,21 +355,41 @@ async def run_property(claim, bundle, chat, directory, limits, verifier=None):
                 return {"proposition": proposition, "tactics": tactics, "source": source, "result": result,
                         "evidence": f"{claim['id']}/{stage}/{attempt}/model.lean",
                         "sha256": hashlib.sha256(source.encode()).hexdigest()}
-            if attempt >= repairs:
+            diagnostic = diagnostics(result)
+            while attempt < repairs:
+                counters["verification_repairs" if verification else "proof_repairs"] += 1
+                attempt += 1
+                try:
+                    response = await ask("verification-repair" if verification else "proof-repair", {
+                        "instruction": "Return ONLY {\"tactics\":\"indented Lean tactic body\"}, or "
+                                       "{\"unproved\":\"specific reason\"} if this proof cannot be completed. "
+                                       "An unproved response is inconclusive, not proof of the opposite. "
+                                       "Never change the frozen model, whole property, domain, witness or "
+                                       "theorem statement. Use bundled Std, no Mathlib, commands, sorry or "
+                                       "extra axioms. No prose or Markdown outside the JSON object.",
+                        "source_context": context, "frozen_model": model, "proposition": proposition,
+                        "previous_tactics": tactics, "diagnostics": diagnostic})
+                except json.JSONDecodeError as exc:
+                    diagnostic = {"response_error": str(exc),
+                                  "previous_response": transcript[-1]["response"][:2000]}
+                    continue
+                if (isinstance(response, dict) and set(response) == {"unproved"}
+                        and isinstance(response["unproved"], str) and response["unproved"].strip()):
+                    save(directory / stage / "unproved.json", {"diagnostic": response["unproved"]})
+                    if search is not None:
+                        search["diagnostic"] = response["unproved"]
+                        save(directory / "refutation-search.json", refutation_log)
+                    if result.get("outcome") == "timeout" and stage == "input-domain":
+                        raise ResourcesExhausted(f"Lean {stage} exceeded its verifier budget")
+                    return None
+                if not isinstance(response, dict) or set(response) != {"tactics"} or not isinstance(response["tactics"], str):
+                    raise Abstain("Lean proof repair attempted to replace frozen computation or metadata")
+                tactics = response["tactics"]
+                break
+            else:
                 if result.get("outcome") == "timeout" and stage == "input-domain":
                     raise ResourcesExhausted(f"Lean {stage} exceeded its verifier budget")
                 return None
-            counters["verification_repairs" if verification else "proof_repairs"] += 1
-            attempt += 1
-            response = await ask("verification-repair" if verification else "proof-repair", {
-                "instruction": "Return ONLY {\"tactics\":\"indented Lean tactic body\"}. Never change the "
-                               "frozen model, whole property, domain, witness or theorem statement. "
-                               "Use bundled Std, no Mathlib, commands, sorry or extra axioms.",
-                "source_context": context, "frozen_model": model, "proposition": proposition,
-                "previous_tactics": tactics, "diagnostics": diagnostics(result)})
-            if not isinstance(response, dict) or set(response) != {"tactics"} or not isinstance(response["tactics"], str):
-                raise Abstain("Lean proof repair attempted to replace frozen computation or metadata")
-            tactics = response["tactics"]
 
     positive = await prove("verification", "nfv_goal", repairs=limits.proof_rounds_verif, verification=True)
     if positive:
@@ -374,20 +404,27 @@ async def run_property(claim, bundle, chat, directory, limits, verifier=None):
         seen_witnesses, valid_candidates = set(), 0
         verification_result = diagnostics(proof_log[-1]["result"])
         for candidate in range(limits.num_refut):
-            response = await ask("witness", {
-                "instruction": "Return ONLY witness, explanation and optional presentation. Bind EVERY input "
-                               "to a type-correct concrete JSON value using the supported value encodings, different from every previous "
-                               "witness. Do not change any frozen model metadata.",
-                "source_context": context, "translation": translation, "verification": verification_result,
-                "previous_attempts": [
-                    {key: value for key, value in record.items()
-                     if key in ("witness", "diagnostic", "last_check")} for record in refutation_log]})
+            counters["witness_attempts"] += 1
+            repair_budget = rounds + (candidate < remainder)
+            try:
+                response = await ask("witness", {
+                    "instruction": "Return ONLY witness, explanation and optional presentation in one JSON "
+                                   "object, without surrounding prose or Markdown. Bind EVERY input "
+                                   "to a type-correct concrete JSON value using the supported value encodings, "
+                                   "different from every previous witness. Do not change any frozen model metadata.",
+                    "source_context": context, "translation": translation, "verification": verification_result,
+                    "previous_attempts": [
+                        {key: value for key, value in record.items()
+                         if key in ("witness", "diagnostic", "last_check")} for record in refutation_log]})
+            except json.JSONDecodeError as exc:
+                refutation_log.append({"witness": None, "repair_budget": repair_budget, "checks": [],
+                                       "diagnostic": "Malformed Lean witness JSON: " + str(exc)})
+                save(directory / "refutation-search.json", refutation_log)
+                continue
             if (not isinstance(response, dict) or not {"witness", "explanation"} <= set(response)
                     or set(response) - {"witness", "explanation", "presentation"}):
                 raise Abstain("Lean witness response attempted to replace frozen translation metadata")
-            counters["witness_attempts"] += 1
             candidate_translation = {**translation, **response}
-            repair_budget = rounds + (candidate < remainder)
             record = {"witness": response["witness"], "repair_budget": repair_budget, "checks": []}
             refutation_log.append(record)
             save(directory / "refutation-search.json", refutation_log)

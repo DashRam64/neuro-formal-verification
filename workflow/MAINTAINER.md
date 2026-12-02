@@ -239,6 +239,10 @@ Lean supports strings and bounded nested lists, optional values, products and
 tagged alternatives without changing the frozen-model or kernel-proof checks.
 Explicit refusals share its draft allowance; an identical repeated refusal
 stops rather than spending the remaining allowance on the same diagnostic.
+Distinguish these from malformed proof or witness JSON after model freezing.
+Lean retains format diagnostics and charges retries to that stage's existing
+allowance. An explicit unproved response ends only the current proof search;
+it cannot substitute for kernel-checked verification, domain or witness evidence.
 
 An efficiency candidate retains the default repair, verifier-call and
 per-property ceilings but uses two witness candidates, allocating five of the
