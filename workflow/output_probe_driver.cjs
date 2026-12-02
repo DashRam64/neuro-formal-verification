@@ -14,6 +14,7 @@ const child = spawn(process.env.NFV_PYTHON, [
   "-u", "-m", "nfv_workflow.output_probe", "run",
   "--payload", process.env.NFV_PROBE_PAYLOAD, "--out", process.env.NFV_PROBE_OUT,
   "--caps", process.env.NFV_PROBE_CAPS, "--timeout", process.env.NFV_PROBE_TIMEOUT,
+  "--protocol", process.env.NFV_PROBE_PROTOCOL || "sdk",
 ], { stdio: "inherit", env: environment });
 const heartbeat = setInterval(() => console.log('{"event":"nfv_output_probe_running"}'), 60000);
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal));

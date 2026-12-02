@@ -3,17 +3,18 @@
 
 import asyncio
 import hashlib
+import io
 import json
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from copilot.generated.session_events import SessionEventType
 
 from nfv_workflow.github import Abstain
-from nfv_workflow.output_probe import replay, saved_request, validate_options
+from nfv_workflow.output_probe import replay, replay_completion_tokens, saved_request, validate_options
 
 
 class OutputProbeTests(unittest.TestCase):
@@ -72,6 +73,29 @@ class OutputProbeTests(unittest.TestCase):
             self.assertEqual(call.kwargs["system_message"], {"mode": "replace", "content": "exact system"})
             self.assertEqual(call.kwargs["available_tools"], [])
         self.assertNotIn("max_output_tokens", provider)
+
+    def test_wire_probe_changes_only_the_limit_field_and_makes_one_http_request(self):
+        body = {"model": "claude-opus-5.5", "messages": [
+            {"role": "system", "content": "system"}, {"role": "user", "content": "prompt"}],
+                "max_tokens": 32000, "reasoning_effort": "medium"}
+        request = {"session_id": "original", "system_sha256": "system-hash",
+                   "prompt_sha256": "prompt-hash", "wire_sha256": "wire-hash", "wire_request": body}
+        class Response(io.StringIO):
+            status = 200
+        response = Response(json.dumps({"choices": [{"message": {"content": '{"unproved":"bounded"}'},
+                                                     "finish_reason": "stop"}],
+                                        "usage": {"completion_tokens": 400}}))
+        with patch("nfv_workflow.output_probe.awf_provider", return_value={
+                "base_url": "http://api-proxy:10002", "api_key": "placeholder"}), \
+                patch("urllib.request.urlopen", return_value=response) as send:
+            result = replay_completion_tokens(request, 32000, 600)
+        send.assert_called_once()
+        sent = json.loads(send.call_args.args[0].data)
+        self.assertEqual(sent, {key: value for key, value in body.items() if key != "max_tokens"}
+                         | {"max_completion_tokens": 32000})
+        self.assertEqual(body["max_tokens"], 32000)
+        self.assertEqual(result["response"], '{"unproved":"bounded"}')
+        self.assertIsNone(result["error"])
 
 
 if __name__ == "__main__":

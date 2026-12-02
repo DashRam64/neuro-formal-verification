@@ -13,6 +13,11 @@ on:
         description: Same per-request deadline for all probe arms (240-600 seconds)
         type: string
         default: "600"
+      protocol:
+        description: SDK control or exact wire replay with only the completion-limit field changed
+        type: choice
+        options: ["sdk", "completion-tokens"]
+        default: "sdk"
 permissions:
   contents: read
   actions: read
@@ -27,4 +32,5 @@ jobs:
     with:
       output_caps: ${{ inputs.output_caps }}
       model_timeout: ${{ inputs.model_timeout }}
+      protocol: ${{ inputs.protocol }}
     secrets: inherit

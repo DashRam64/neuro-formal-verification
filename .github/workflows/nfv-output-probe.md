@@ -11,6 +11,9 @@ on:
       model_timeout:
         type: string
         default: "600"
+      protocol:
+        type: string
+        default: sdk
 permissions:
   contents: read
   actions: read
@@ -95,16 +98,30 @@ steps:
       run-id: 46841437537
       name: e4f30e13-agent
       path: ${{ runner.temp }}/probe-second
+  - uses: actions/download-artifact@v8.0.1
+    if: inputs.protocol == 'completion-tokens'
+    with:
+      github-token: ${{ github.token }}
+      run-id: 46849958112
+      name: 7e6d2843-agent
+      path: ${{ runner.temp }}/probe-wire
   - name: Freeze exact requests without source execution or model inference
     env:
       OUTPUT_CAPS: ${{ inputs.output_caps }}
       MODEL_TIMEOUT: ${{ inputs.model_timeout }}
+      PROTOCOL: ${{ inputs.protocol }}
     run: |
       set -euo pipefail
       payload="$RUNNER_TEMP/gh-aw/nfv-probe/requests.json"
+      wire=()
+      case "$PROTOCOL" in
+        sdk) ;;
+        completion-tokens) wire=(--wire-from "$RUNNER_TEMP/probe-wire") ;;
+        *) echo "::error::Unsupported diagnostic protocol"; exit 1 ;;
+      esac
       caps="$(python -m nfv_workflow.output_probe prepare \
         --first "$RUNNER_TEMP/probe-first" --second "$RUNNER_TEMP/probe-second" --out "$payload" \
-        --caps "$OUTPUT_CAPS" --timeout "$MODEL_TIMEOUT")"
+        --caps "$OUTPUT_CAPS" --timeout "$MODEL_TIMEOUT" "${wire[@]}")"
       git init -q "$GITHUB_WORKSPACE"
       git -C "$GITHUB_WORKSPACE" remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
       {
@@ -112,6 +129,7 @@ steps:
         echo "NFV_PROBE_OUT=/tmp/gh-aw/sandbox/agent/logs/nfv-output-probe"
         echo "NFV_PROBE_CAPS=$caps"
         echo "NFV_PROBE_TIMEOUT=$MODEL_TIMEOUT"
+        echo "NFV_PROBE_PROTOCOL=$PROTOCOL"
         echo "NFV_PYTHON=$(command -v python)"
       } >> "$GITHUB_ENV"
 post-steps:
@@ -135,3 +153,5 @@ whole goal with the existing Lean kernel/axiom checks.
 
 These are diagnostic calls, not benchmark entries or accepted review outcomes.
 They do not change saved reports, predictions, budgets or leaderboard data.
+The completion-token variant replays the preceding first-turn wire bodies,
+changing only `max_tokens` to `max_completion_tokens`, without SDK continuation.

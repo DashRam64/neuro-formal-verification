@@ -7,7 +7,11 @@ import argparse
 import asyncio
 import hashlib
 import json
+import re
 import time
+import urllib.error
+import urllib.request
+from contextlib import nullcontext
 from pathlib import Path
 
 from copilot.generated.session_events import SessionEventType
@@ -85,7 +89,64 @@ async def replay(chat, request, cap, timeout):
     return result
 
 
-async def run(payload_path, output, caps, timeout):
+def add_wire_requests(payload, directory):
+    bodies = []
+    for path in Path(directory).glob("**/process-*.log"):
+        text = path.read_text(encoding="utf-8")
+        for marker in re.finditer(r"\[rust:model_wire\] Wire request:\s*", text):
+            body, _ = json.JSONDecoder().raw_decode(text, marker.end())
+            if body.get("max_tokens") == 32000 and len(body.get("messages", [])) == 2:
+                bodies.append(body)
+    for request in payload["requests"]:
+        matches = [body for body in bodies
+                   if body["messages"][0].get("content") == request["system"]
+                   and body["messages"][1].get("content", "").endswith(request["prompt"])]
+        if len(matches) != 1:
+            raise Abstain("Expected one exact first-turn 32k wire request per saved prompt")
+        request["wire_request"] = matches[0]
+        request["wire_sha256"] = hashlib.sha256(
+            json.dumps(matches[0], sort_keys=True).encode()).hexdigest()
+
+
+def replay_completion_tokens(request, cap, timeout):
+    body = dict(request["wire_request"])
+    if "max_completion_tokens" in body:
+        raise Abstain("Wire control unexpectedly already has max_completion_tokens")
+    del body["max_tokens"]
+    body["max_completion_tokens"] = cap
+    provider = awf_provider()
+    url = provider["base_url"].rstrip("/") + "/chat/completions"
+    headers = {"Content-Type": "application/json", "Authorization": "Bearer " + provider["api_key"],
+               "X-Initiator": "user"}
+    started = time.monotonic()
+    result = {"session_id": request["session_id"], "max_output_tokens": cap,
+              "protocol": "completion-tokens", "reasoning_effort": "medium",
+              "timeout_seconds": timeout, "system_sha256": request["system_sha256"],
+              "prompt_sha256": request["prompt_sha256"], "wire_sha256": request["wire_sha256"],
+              "usage_events": [], "error": None, "response": ""}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(
+                url, data=json.dumps(body).encode(), headers=headers), timeout=timeout) as response:
+            data = json.load(response)
+            choices = data.get("choices", [])
+            result["http_status"] = response.status
+            result["choice_count"] = len(choices)
+            result["finish_reasons"] = [choice.get("finish_reason") for choice in choices]
+            result["response"] = "\n".join(choice.get("message", {}).get("content") or ""
+                                           for choice in choices).strip()
+            result["usage_events"] = [data["usage"]] if "usage" in data else []
+            if not result["response"]:
+                result["error"] = {"type": "EmptyResponse", "message": "No visible completion text"}
+    except urllib.error.HTTPError as exc:
+        result["error"] = {"type": "HTTPError", "status": exc.code,
+                           "message": exc.read().decode(errors="replace")[:2000]}
+    except (OSError, ValueError) as exc:
+        result["error"] = {"type": type(exc).__name__, "message": str(exc)}
+    result["elapsed_seconds"] = time.monotonic() - started
+    return result
+
+
+async def run(payload_path, output, caps, timeout, protocol="sdk"):
     validate_options(caps, timeout)
     payload = load(payload_path)
     if payload.get("diagnostic_only") is not True or len(payload["requests"]) != 2:
@@ -94,12 +155,15 @@ async def run(payload_path, output, caps, timeout):
     output.mkdir(parents=True, exist_ok=False)
     save(output / "requests.json", payload)
     summary = {"diagnostic_only": True, "completed": False, "model": "claude-opus-5.5",
-               "caps": caps, "timeout_seconds": timeout, "rows": []}
+               "caps": caps, "timeout_seconds": timeout, "protocol": protocol, "rows": []}
     save(output / "summary.json", summary)
-    async with WorkflowChat(model="claude-opus-5.5", concurrency=1, provider=awf_provider()) as chat:
+    context = (WorkflowChat(model="claude-opus-5.5", concurrency=1, provider=awf_provider())
+               if protocol == "sdk" else nullcontext(None))
+    async with context as chat:
         for index, request in enumerate(payload["requests"]):
             for cap in caps:
-                result = await replay(chat, request, cap, timeout)
+                result = (await replay(chat, request, cap, timeout) if protocol == "sdk" else
+                          await asyncio.to_thread(replay_completion_tokens, request, cap, timeout))
                 directory = output / f"{index}-{cap}"
                 save(directory / "response.json", result)
                 if result["response"]:
@@ -135,11 +199,13 @@ def main():
     prepare.add_argument("--out", required=True)
     prepare.add_argument("--caps", required=True)
     prepare.add_argument("--timeout", type=int, required=True)
+    prepare.add_argument("--wire-from")
     execute = commands.add_parser("run")
     execute.add_argument("--payload", required=True)
     execute.add_argument("--out", required=True)
     execute.add_argument("--caps", required=True)
     execute.add_argument("--timeout", type=int, default=600)
+    execute.add_argument("--protocol", choices=("sdk", "completion-tokens"), default="sdk")
     args = parser.parse_args()
     caps = json.loads(args.caps)
     validate_options(caps, args.timeout)
@@ -148,11 +214,14 @@ def main():
                               "42910e78b927310ca7611dd0c013ff1487689bd3153ad1dcd887beac2720a30d")
         second = saved_request(args.second, "08068907-b438-41a5-81cf-ca86ce894455",
                                "c5ce96523fc639e2318995f12b525f89665f668e26c92cd1d587e315418c8d5e")
-        save(args.out, {"diagnostic_only": True, "source_runs": [46814589545, 46841437537],
-                        "requests": [first, second]})
+        payload = {"diagnostic_only": True, "source_runs": [46814589545, 46841437537],
+                   "requests": [first, second]}
+        if args.wire_from:
+            add_wire_requests(payload, args.wire_from)
+        save(args.out, payload)
         print(json.dumps(caps))
     else:
-        asyncio.run(run(args.payload, args.out, caps, args.timeout))
+        asyncio.run(run(args.payload, args.out, caps, args.timeout, args.protocol))
 
 
 if __name__ == "__main__":
