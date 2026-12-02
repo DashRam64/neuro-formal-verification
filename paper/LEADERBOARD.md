@@ -71,6 +71,26 @@ concurrency queues overlapping sweeps (up to 100 pending runs) without replacing
 an earlier model's queued run. Three daily runs spend more credits
 than one; see [maintainer operations](../workflow/MAINTAINER.md#nightly-nfv-micro-bench).
 
+### Native Lean reference result
+
+The [206-entry Opus/Lean run](https://github.com/microsoft/neuro-formal-verification/actions/runs/46968712157)
+uses NFV `46400398f5ceb6ef14251600bc67e58b05906c5d`, the shared repair/time
+profile above, and the recorded 64k/medium request policy.
+
+| Model | F1 | Accuracy | Precision | Coverage | Infra failures | Recorded est. USD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| claude-opus-5.5 | 82.63% | 76.21% | 90.23% | 84.47% | 5 | $41.85 |
+
+All 206 entries settled: 68 NFV proofs, 106 NFV refutations, 25 model-validation
+failures, two resource-exhausted outcomes and five terminal infrastructure
+failures. There are 157 label agreements among 174 decisive predictions.
+The infrastructure failures remain in the denominator; no entry is unfinished.
+All dispositions, native acceptance evidence and failure artifacts were
+independently replayed. Actions is unsuccessful because infrastructure failures
+occurred, not because the sweep was interrupted. The 26 response-usage ledgers
+record 4,184.73278 AIC; recorded usage is not an invoice or a guarantee of
+accounting for an aborted request without a final usage event.
+
 ## Tool integrations
 
 **New-tool submissions are not currently open.** There is no tool-proposal issue

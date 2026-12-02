@@ -267,7 +267,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CATEGORY: ${{ vars.NFV_DISCUSSION_CATEGORY || 'General' }}
         run: python -m nfv_workflow.benchmark publish --summary statistics/summary.json --repository "$GITHUB_REPOSITORY" --category "$CATEGORY"
-      - name: Keep partial sweeps visibly unsuccessful
+      - name: Keep infrastructure failures and interruptions visibly unsuccessful
         run: |
           python - <<'PY'
           import json
