@@ -4,7 +4,6 @@
 import copy
 from contextlib import redirect_stderr
 import hashlib
-import gzip
 from html.parser import HTMLParser
 import io
 import json
@@ -14,7 +13,7 @@ import unittest
 import uuid
 from unittest.mock import patch
 
-from nfv_workflow import benchmark, leaderboard, retained_lean
+from nfv_workflow import benchmark, leaderboard
 from nfv_workflow.github import Abstain
 from test_benchmark import PublicationAPI, RELEASE, REPO, ROOT
 
@@ -273,7 +272,7 @@ class LeaderboardTests(unittest.TestCase):
         self.assertIn("metrics disagree", errors.getvalue())
         self.assertEqual((output / "index.html").read_text(), "last deployment")
 
-    def test_native_lean_and_retained_core_do_not_replace_each_other(self):
+    def test_production_site_uses_native_archive_without_local_development_bundles(self):
         repo = "microsoft/neuro-formal-verification"
         summary, _ = self.record()
         summary["run"].update(repository=repo, backend="lean",
@@ -281,111 +280,16 @@ class LeaderboardTests(unittest.TestCase):
         url = f"https://github.com/{repo}/discussions/1#discussioncomment-123"
         records = [(summary, url)]
         with patch.object(benchmark, "archived_statistics", return_value=([], {}, records, set(), [])), \
-                patch.object(benchmark, "write_card"):
+                patch.object(benchmark, "write_card"), \
+                patch.object(benchmark, "audit", side_effect=AssertionError("No inference")):
             leaderboard.build_site(None, repo, self.dataset, self.directory / "site")
         data = json.loads((self.directory / "site/leaderboard.json").read_bytes())
-        self.assertEqual(len(data["leaderboard"]), 3)
-        self.assertEqual({row["tool"] for row in data["leaderboard"]}, {"nfv", "nfv-core"})
-        self.assertEqual(sum(row["run"]["model"] == "gpt-5.6-sol"
-                             for row in data["leaderboard"]), 2)
-
-
-class RetainedLeanTests(unittest.TestCase):
-    def setUp(self):
-        self.directory = Path(__file__).parent / ".general-scratch" / uuid.uuid4().hex
-        self.directory.mkdir(parents=True)
-        self.dataset = ROOT / "paper/data/nl2post_safe.json"
-        self.index = ROOT / "benchmarks/lean/leaderboard.json"
-        self.repo = "microsoft/neuro-formal-verification"
-
-    def tearDown(self):
-        shutil.rmtree(self.directory)
-
-    def fixture(self):
-        index = json.loads(self.index.read_bytes())
-        index["runs"] = index["runs"][:1]
-        run_id = index["runs"][0]["run_id"]
-        directory = self.directory / "runs" / run_id
-        shutil.copytree(self.index.parent / "runs" / run_id, directory, dirs_exist_ok=True)
-        path = self.directory / "leaderboard.json"
-        path.write_text(json.dumps(index), encoding="utf-8")
-        return path, directory
-
-    def repin(self, index_path, directory, name, content):
-        (directory / name).write_bytes(content)
-        manifest = json.loads((directory / "manifest.json").read_bytes())
-        binding = manifest["files"][name]
-        binding["sha256"] = hashlib.sha256(content).hexdigest()
-        if name.endswith(".gz"):
-            binding["uncompressed_sha256"] = hashlib.sha256(gzip.decompress(content)).hexdigest()
-        raw = json.dumps(manifest).encode()
-        (directory / "manifest.json").write_bytes(raw)
-        index = json.loads(index_path.read_bytes())
-        index["runs"][0]["manifest_sha256"] = hashlib.sha256(raw).hexdigest()
-        index_path.write_text(json.dumps(index), encoding="utf-8")
-
-    def test_retained_ordered_runs_recompute_scores_and_keep_pipeline_distinct(self):
-        rows = retained_lean.load_runs(self.index, self.dataset, self.repo)
-        self.assertEqual([row["matched"] for row in rows], [168, 143])
-        self.assertEqual([row["decisive"] for row in rows], [186, 159])
-        self.assertEqual([row["elapsed_seconds"] for row in rows], [8018, 10891])
-        self.assertAlmostEqual(rows[0]["f1"], 2 * 168 / (206 + 186))
-        self.assertAlmostEqual(rows[0]["estimated_cost_usd"], 160.1206424)
-        self.assertAlmostEqual(rows[1]["estimated_cost_usd"], 130.720996)
-        for row in rows:
-            self.assertEqual(row["tool"], "nfv-core")
-            self.assertEqual(row["pipeline"], "core-ordered")
-            self.assertIn("not a fresh proof replay", row["evidence_validation"])
-            self.assertNotIn("/tree/dev/", row["statistics_url"])
-        with patch.object(benchmark, "archived_statistics", return_value=([], {}, [], set(), [])), \
-                patch.object(benchmark, "write_card") as card, \
-                patch.object(benchmark, "audit", side_effect=AssertionError("No inference")):
-            leaderboard.build_site(None, self.repo, self.dataset, self.directory / "site")
-        data = json.loads((self.directory / "site/leaderboard.json").read_bytes())
-        self.assertEqual(len(data["leaderboard"]), 2)
-        card.assert_called_once()
+        self.assertEqual(len(data["leaderboard"]), 1)
+        self.assertEqual(data["leaderboard"][0]["backend"], "lean")
+        self.assertEqual(data["track"], "native-pr-review-model-conditional")
         html = (self.directory / "site/index.html").read_text(encoding="utf-8")
-        self.assertIn("Core runner", html)
-        self.assertIn("not newly replayed proofs", html)
-
-    def test_modified_files_or_missing_registered_runs_fail_closed(self):
-        path, directory = self.fixture()
-        config = directory / "config.json"
-        config.write_bytes(config.read_bytes() + b"\n")
-        with self.assertRaisesRegex(Abstain, "checksum mismatch"):
-            retained_lean.load_runs(path, self.dataset, self.repo)
-        config.unlink()
-        with self.assertRaises(FileNotFoundError):
-            retained_lean.load_runs(path, self.dataset, self.repo)
-
-    def test_rebound_manifest_cannot_admit_independent_sweep_or_changed_proofs(self):
-        path, directory = self.fixture()
-        original = gzip.decompress((directory / "results.jsonl.gz").read_bytes())
-        mutations = [
-            lambda record: record.update(freeze_hash="0" * 64),
-            lambda record: record.update(final_lean=record["final_lean"].replace(
-                "theorem nfv_proof : nfv_goal", "theorem nfv_proof : True")),
-            lambda record: record["attempt_log"][-1]["verification"]["transcript"][-1]["verifier"].update(
-                outcome="error"),
-            lambda record: record["attempt_log"][-1]["verification"]["transcript"][-1]["verifier"].update(
-                axioms=["sorryAx"]),
-            lambda record: record.update(prediction="abstain"),
-            lambda record: record.update(entry_id="missing-entry"),
-        ]
-        for mutate in mutations:
-            with self.subTest(mutation=mutate):
-                records = [json.loads(line) for line in original.splitlines()]
-                record = next(record for record in records if record["prediction"] == "correct")
-                mutate(record)
-                raw = b"\n".join(json.dumps(record).encode() for record in records)
-                self.repin(path, directory, "results.jsonl.gz", gzip.compress(raw))
-                with self.assertRaises(Abstain):
-                    retained_lean.load_runs(path, self.dataset, self.repo)
-        config = json.loads((directory / "config.json").read_bytes())
-        config["phase"] = "refute"
-        self.repin(path, directory, "config.json", json.dumps(config).encode())
-        with self.assertRaisesRegex(Abstain, "complete ordered run"):
-            retained_lean.load_runs(path, self.dataset, self.repo)
+        self.assertIn('id="filter-lean"', html)
+        self.assertNotIn("NFV-CORE", html)
 
 
 if __name__ == "__main__":
