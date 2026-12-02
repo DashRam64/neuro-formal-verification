@@ -28,8 +28,8 @@ assumption minimization disabled. Missing or different budgets are ineligible,
 not inferred from current defaults. Each tool/backend/model uses
 its **best historical completed full run**, selected by F1, then coverage and
 recency (with newer successful attempts breaking otherwise identical ties).
-Scores are never aggregated across runs or attempts. Partial runs, failed
-attempts and pilots cannot displace that result. The selected date, NFV commit
+Scores are never aggregated across runs or attempts. Partial runs,
+interrupted attempts and pilots cannot displace that result. The selected date, NFV commit
 and budgets remain visible; best historical scores do not measure only the
 latest implementation.
 The page and downloadable data retain only one selected result per
@@ -37,6 +37,14 @@ tool/backend/model configuration, with no run-history listing. Older runs,
 pilots and failures remain in Actions and the persistent Discussion archives.
 Raw verdict counts remain available in the downloadable data and linked
 statistics rather than the leaderboard table.
+Completion means every entry reached either a native outcome or a terminal
+infrastructure failure, not that every request succeeded. Infrastructure failures
+are shown separately, remain in the full 206-entry accuracy/coverage/F1 denominator,
+and are excluded from decisive accuracy; they are not formal abstentions.
+Such runs retain a failed Actions status even after publishing complete statistics.
+New runs record a shared request policy of 64,000 output tokens, including
+reasoning, at medium effort through the configured Copilot provider. Requested
+headroom does not establish that different providers honor the same output limit.
 
 Ranking uses **F1**, then decisive coverage and recency. For this benchmark,
 **recall = agreement** with inherited labels over all 206 entries and
@@ -62,6 +70,26 @@ the PR reviewer's `NFV_BACKEND`. GitHub may delay scheduled starts; non-cancelli
 concurrency queues overlapping sweeps (up to 100 pending runs) without replacing
 an earlier model's queued run. Three daily runs spend more credits
 than one; see [maintainer operations](../workflow/MAINTAINER.md#nightly-nfv-micro-bench).
+
+### Native Lean reference result
+
+The [206-entry Opus/Lean run](https://github.com/microsoft/neuro-formal-verification/actions/runs/46968712157)
+uses NFV `46400398f5ceb6ef14251600bc67e58b05906c5d`, the shared repair/time
+profile above, and the recorded 64k/medium request policy.
+
+| Model | F1 | Accuracy | Precision | Coverage | Infra failures | Recorded est. USD |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| claude-opus-5.5 | 82.63% | 76.21% | 90.23% | 84.47% | 5 | $41.85 |
+
+All 206 entries settled: 68 NFV proofs, 106 NFV refutations, 25 model-validation
+failures, two resource-exhausted outcomes and five terminal infrastructure
+failures. There are 157 label agreements among 174 decisive predictions.
+The infrastructure failures remain in the denominator; no entry is unfinished.
+All dispositions, native acceptance evidence and failure artifacts were
+independently replayed. Actions is unsuccessful because infrastructure failures
+occurred, not because the sweep was interrupted. The 26 response-usage ledgers
+record 4,184.73278 AIC; recorded usage is not an invoice or a guarantee of
+accounting for an aborted request without a final usage event.
 
 ## Tool integrations
 

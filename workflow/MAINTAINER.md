@@ -229,6 +229,52 @@ identities by a stable hash, never labels, and record the seed in run metadata;
 the seed and labels do not reach inference. Empty seeds preserve random pilots;
 full sweeps reject a seed. Use one fixed sample chosen before reading results.
 
+#### Shared budget calibration
+
+Calibrate Dafny and Lean with the same model, immutable NFV revision, sample and
+`NFV_REVIEW_BUDGETS`; change one budget dimension at a time. Fix unsupported
+representations and translation refusals before increasing proof budgets:
+extra proof repairs cannot rescue a draft that never reaches a verifier.
+Lean supports strings and bounded nested lists, optional values, products and
+tagged alternatives without changing the frozen-model or kernel-proof checks.
+Explicit refusals share its draft allowance; an identical repeated refusal
+stops rather than spending the remaining allowance on the same diagnostic.
+Distinguish these from malformed proof or witness JSON after model freezing.
+Lean retains format diagnostics and charges retries to that stage's existing
+allowance. An explicit unproved response ends only the current proof search;
+it cannot substitute for kernel-checked verification, domain or witness evidence.
+Prefer faithful transparent sequence encodings when opaque string operations
+need lemmas outside bundled Std; preserve the source language's Unicode or
+code-unit semantics rather than introducing an unsupported ASCII restriction.
+
+An efficiency candidate retains the default repair, verifier-call and
+per-property ceilings but uses two witness candidates, allocating five of the
+ten refutation repairs to each. A 480-second model timeout leaves room for slow
+responses without the historical core profile's 1,200-second allowance:
+
+```json
+{"syntax_rounds":6,"proof_rounds_verif":5,"proof_rounds":10,"num_refut":2,"verifier_timeout":60,"model_timeout":480,"entry_seconds":1800}
+```
+
+This is a calibration candidate, **not the default or a demonstrated optimum**.
+The benchmark still disables assumption minimization. A larger per-witness
+allowance can help a proof without increasing the total repair ceiling, while
+fewer witness proposals reduce possible model calls. Compare witness allocation
+and model timeout separately against the default five-witness, 240-second
+profile using approved, identically seeded pilots before combining them.
+Manual dispatch accepts this JSON in `review_budgets` for that run only; empty
+input preserves repository configuration, and schedules always use repository
+settings. Preparation validates and freezes the resolved limits before inference;
+workers use the frozen manifest. Calibration does not require changing live
+reviewer variables or other queued runs.
+Keep both backends on the same candidate; do not special-case benchmark entries
+or change source/domain fidelity to improve scores. Only completed paired
+206-entry native runs establish F1, accuracy, precision, coverage and total AIC
+for a proposed common profile. Inspect inference and threat-detection credits
+separately, retain unsuccessful calls, and do not infer dollar savings from
+repair-call counts. Pilots and historical core-runner results cannot establish
+native full-run quality or change leaderboard eligibility.
+
 Pilots report a denominator of five, not full-dataset accuracy. A full sweep
 uses 26 shards of at most eight entries, with up to ten active six-hour workers.
 The three daily sweeps can consume substantial personal credits; there is
@@ -244,7 +290,8 @@ Accepted verification predicts **correct**, accepted witnessed refutation
 predicts **incorrect**, otherwise **abstain**. Existing proof/model-validation
 and input-domain checks apply. Labels and identifying provenance are withheld
 from model requests. Exhausted annotation repairs abstain; provider/verifier
-infrastructure failures stop the worker. This benchmark omits presentation
+infrastructure failures are recorded separately and do not stop later entries.
+They are neither formal outcomes nor abstentions. This benchmark omits presentation
 inference, repository-context collection and optional minimization/fix follow-ups.
 
 The publisher revalidates native Dafny or Lean evidence before scoring label-matching decisive
@@ -252,6 +299,35 @@ predictions (accuracy) and decisive predictions (coverage) over all 206 entries.
 **Precision** means accuracy among decisive results, or **N/A** if none, not
 incorrect-class precision. Unevaluated entries stay in the denominator;
 interrupted sweeps publish **PARTIAL** statistics and remain unsuccessful.
+A sweep is complete once every entry has a native outcome or a terminal
+infrastructure failure. Statistics distinguish attempted entries, evaluated
+native outcomes, infrastructure failures and entries not evaluated. Infrastructure
+failures stay in the full accuracy/coverage/F1 denominator, but are excluded from
+decisive accuracy. Complete sweeps with infrastructure failures remain visibly
+unsuccessful in Actions after statistics and evidence have been archived.
+Transient model-service errors get at most four transport attempts with the same
+request and timeout; they do not consume additional proof-repair rounds. An
+empty-response error alone is not considered transient: a provider can bill its
+entire output-token allowance without returning a choice. Such errors fail
+immediately rather than repeating the paid request or becoming a property outcome.
+Both backends and every model request 64,000 output tokens, including reasoning,
+with medium reasoning effort through the unchanged configured Copilot provider;
+the run records this request policy separately from repair/time budgets.
+The requested cap does not guarantee equivalent provider-side output limits.
+Structural failures and interruptions still leave a genuinely incomplete sweep.
+Completed checkpoints are retained, but workers do not resume
+them automatically. With explicit approval for the exact unfinished count,
+dispatch with `resume_run_id=<original-run-id>` and `resume_entries=<count>`,
+the original model/backend, and empty `review_budgets` and `sample_seed`.
+Preparation revalidates the original Actions-owned inputs and native evidence
+before spending credits. Only unfinished entries run; completed abstentions
+and terminal infrastructure failures also remain fixed.
+The reviewer release, properties and budgets stay frozen,
+while a separate pinned selector handles continuation orchestration.
+The new run retains provenance, original failures, unchanged completed reports,
+and combined original/retry usage ledgers. Interrupted continuations remain
+partial. Another continuation or sweep requires approval; this path accepts an
+original run, not an already continued run.
 Model-conditional verdicts are not source-correctness claims; original dataset
 labels are not independently proved facts. Lean verification requires its frozen
 whole-goal proof and a separate nonempty input-domain proof; refutation requires

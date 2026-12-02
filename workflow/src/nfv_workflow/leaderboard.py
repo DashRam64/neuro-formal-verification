@@ -48,16 +48,18 @@ def validate_record(summary, url, repo, dataset_hash):
         raise Abstain("Leaderboard statistics link is not a repository Discussion")
     total = run["total"]
     matrix, predictions = summary["matrix"], summary["predictions"]
-    if set(matrix) != set(bench.LABELS) or set(predictions) != set(bench.PREDICTIONS):
+    labels = set(predictions)
+    if (set(matrix) != set(bench.LABELS)
+            or labels not in (set(bench.PREDICTIONS), set(bench.PREDICTIONS) - {bench.INFRASTRUCTURE})):
         raise Abstain("Leaderboard counts have unknown or missing labels")
     for cells in matrix.values():
-        if (set(cells) != set(bench.PREDICTIONS)
+        if (set(cells) != labels
                 or any(type(value) is not int or value < 0 for value in cells.values())):
             raise Abstain("Leaderboard confusion counts must be nonnegative integers")
     if (any(type(value) is not int or value < 0 for value in predictions.values())
             or sum(predictions.values()) != total
             or any(predictions[label] != sum(cells[label] for cells in matrix.values())
-                   for label in bench.PREDICTIONS)
+                   for label in labels)
             or (total == bench.TOTAL and any(sum(cells.values()) != 103 for cells in matrix.values()))):
         raise Abstain("Leaderboard counts disagree with the benchmark denominator")
     decisive = predictions["correct"] + predictions["incorrect"]
@@ -76,12 +78,17 @@ def validate_record(summary, url, repo, dataset_hash):
         if not valid:
             raise Abstain("Leaderboard metrics disagree with confusion counts")
     evaluated = summary["evaluated"]
+    infrastructure = summary.get("infrastructure_failures", 0)
+    attempted = summary.get("attempted", evaluated)
     if (type(evaluated) is not int or not decisive <= evaluated <= total
+            or type(infrastructure) is not int or infrastructure < 0
+            or infrastructure != predictions.get(bench.INFRASTRUCTURE, 0)
+            or type(attempted) is not int or attempted != evaluated + infrastructure or attempted > total
             or type(summary["not_evaluated"]) is not int
-            or summary["not_evaluated"] != total - evaluated
+            or summary["not_evaluated"] != total - attempted
             or type(summary["completed"]) is not bool
             or not isinstance(summary["errors"], list)
-            or (summary["completed"] and (evaluated != total or summary["errors"]))):
+            or (summary["completed"] and (attempted != total or summary["errors"]))):
         raise Abstain("Leaderboard completion metadata is inconsistent")
     elapsed = summary["elapsed_seconds"]
     if type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < 0:
@@ -107,7 +114,8 @@ def leaderboard_data(records, repo, dataset_hash):
         validate_record(summary, url, repo, dataset_hash)
     full = [record for record in records if record[0]["completed"] is True
             and record[0]["run"]["total"] == bench.TOTAL
-            and record[0]["evaluated"] == bench.TOTAL and not record[0]["errors"]]
+            and record[0].get("attempted", record[0]["evaluated"]) == bench.TOTAL
+            and not record[0]["errors"]]
     full.sort(key=lambda item: (-f1_score(item[0]), -item[0]["coverage"],
                                -bench.utc_date(item[0]["publication_run_created_at"]).timestamp(),
                                -int(item[0]["run"]["run_id"]), -bench.publication_attempt(item[0])))
@@ -133,12 +141,13 @@ def leaderboard_data(records, repo, dataset_hash):
                 "f1": f1_score(summary), "estimated_cost_usd": amount / 100 if amount is not None else None,
                 "statistics_url": url,
                 "pipeline": "pr-review",
-                "evidence_validation": "Native PR-review evidence accepted at publication",
+                "evidence_validation": "Native PR-review verdicts revalidated; infrastructure failures recorded separately",
                 "tool": run.get("tool", "nfv"), "backend": run.get("backend", "dafny"),
                 "run_url": f"https://github.com/{repo}/actions/runs/{summary['run']['run_id']}",
                 "labels": {"verified": summary["predictions"]["correct"],
                            "refuted": summary["predictions"]["incorrect"],
-                           "abstain": summary["predictions"]["abstain"]}}
+                           "abstain": summary["predictions"]["abstain"],
+                           "infrastructure_failure": summary.get("infrastructure_failures", 0)}}
 
     return {"schema": 1, "repository": repo, "dataset_sha256": dataset_hash, "models": list(MODELS),
             "track": "native-pr-review-model-conditional",
@@ -160,7 +169,7 @@ def render_site(data):
 
     def table(rows):
         headers = ["Rank", "System / model", "Backend", "F1", "Recall\n(agreement)",
-                   "Precision\n(decisive accuracy)", "Est. cost", "Evidence"]
+                   "Precision\n(decisive accuracy)", "Infra failures", "Est. cost", "Evidence"]
         body = []
         for index, row in enumerate(rows, 1):
             run = row["run"]
@@ -175,6 +184,7 @@ def render_site(data):
                 f'<strong class="score">{bench.percentage(row["f1"])}</strong>'
                 f'<span class="scorebar" aria-hidden="true"><span style="width:{row["f1"] * 100:.2f}%"></span></span>',
                 bench.percentage(row["recall"]), bench.percentage(row["precision"]),
+                str(row.get("infrastructure_failures", 0)),
                 "unavailable" if amount is None else f"${amount:.2f}",
                 '<details class="evidence"><summary>Details</summary><div class="evidence-body">'
                 + link(row["statistics_url"], "Statistics / artifacts") + " &middot; "

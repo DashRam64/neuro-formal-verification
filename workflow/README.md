@@ -67,17 +67,42 @@ earlier slots; each witness also gets an initial check. Proof repairs cannot
 change the frozen model's computation, complete property or contracts, and each
 new witness is checked independently. The PR reviewer and nightly runner share
 these [configurable budgets](REFERENCE.md#repository-variables).
+Both paths request 64,000 output tokens (including reasoning) at medium reasoning
+effort, for every model and both backends, through the configured Copilot provider.
+This is requested headroom, not a guarantee that a provider honors the cap.
+The shared defaults remain 240 seconds per model call, 60 seconds per verifier
+call and 1,800 seconds per property. Empty responses are terminal infrastructure
+failures, not formal outcomes or unfinished work. They are not retried as
+transient errors; remaining properties or benchmark entries still run.
+Infrastructure failures retain evidence and make the workflow unsuccessful.
 One `NFV_REVIEW_BUDGETS` repository JSON variable can set the same repair, witness
 and timeout limits for both backends and the benchmark; each run freezes its
 resolved configuration. Lean uses tactic-only proof repairs, with the separate
 input-domain/witness checks included in the corresponding stage's allowance.
-Syntax-repair limits are separate.
+Syntax-repair limits are separate. Lean translation refusals use its existing
+six-repair draft allowance rather than bypassing it. A refusal is feedback to
+reconsider a faithful representation, never permission to narrow the documented
+domain, weaken the property or invent missing semantics. An identical repeated
+Lean refusal stops further draft calls rather than spending the remaining
+allowance without new diagnostic information. Lean's checked value interface
+supports integers, booleans, strings, nested lists, optional values, products
+and tagged alternatives; concrete JSON witnesses use the same structure.
+Representations must preserve relevant source semantics, including exceptions
+and type distinctions. Both backends use the same source-language selection,
+captured context and language-specific semantics guidance for C, C++, Java,
+C#, Go, JavaScript, TypeScript, Python and Rust. Unsupported semantics still
+fail explicitly; neither backend assumes Python semantics for another language.
 
 Translation uses a bare-JSON stage protocol and backend-specific formal models.
 Input domains must be justified by captured source/specifications and
 disclosed, not inferred from desired proof outcomes. Frozen proof repairs return
 only Dafny annotation insertions or Lean tactics; neither can change computation
-or contracts.
+or contracts. Lean can explicitly end an unsuccessful proof search as unproved;
+this is not evidence for either conclusion. An unproved verification attempt
+proceeds to independent witness and refutation checks. Malformed Lean JSON
+consumes the current stage's existing draft, proof-repair or witness allowance,
+with the response and diagnostic retained; it never reopens a frozen model
+or grants extra calls.
 
 For Dafny refutations, it tries to **minimize the failure condition** by removing
 dispensable assumptions with rechecks and seeking a shorter, separately proved

@@ -14,7 +14,7 @@ import sys
 
 from .cli import audit, audit_limits, awf_provider, collection_status, load, propose, save, require_backend
 from .github import Abstain
-from .outcomes import InferenceFailure
+from .outcomes import InfrastructureFailure, InferenceFailure
 from .summary import review_summary
 
 
@@ -116,9 +116,9 @@ def main():
         status.update(status="superseded" if superseded else "completed", completed=not superseded)
         record_status(status)
         print(json.dumps(summary), flush=True)
-    except (Abstain, InferenceFailure, OSError, ValueError, KeyError, TypeError, RuntimeError,
+    except (Abstain, InfrastructureFailure, OSError, ValueError, KeyError, TypeError, RuntimeError,
             subprocess.SubprocessError) as exc:
-        status.update(status="infrastructure_failure", completed=False, diagnostic=str(exc))
+        status.update(status="infrastructure_failure", completed=True, diagnostic=str(exc))
         print(f"NFV sandbox audit failed: {exc}", file=sys.stderr, flush=True)
         try:
             record_status(status)

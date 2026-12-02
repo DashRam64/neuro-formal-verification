@@ -139,7 +139,8 @@ def _is_transient(exc: BaseException) -> bool:
     """True for failures that carry no information about the program under test.
 
     A timeout is deliberately excluded: it is a real budget being exceeded and
-    must stay visible as such.
+    must stay visible as such. An empty response alone does not establish a
+    transient transport failure.
     """
     if isinstance(exc, TimeoutError):
         return False
@@ -275,6 +276,9 @@ class CopilotChat:
                 await _asyncio.sleep(delay)
         raise last  # unreachable; kept so the contract is explicit
 
+    def _session_config(self) -> dict:
+        return {"provider": self._provider} if self._provider else {}
+
     async def _ask_once(self, system: str, prompt: str, timeout: float = 180.0) -> LLMResponse:
         import time
 
@@ -285,7 +289,7 @@ class CopilotChat:
             for _t in (self.usage, _scope.get()):
                 if _t is not None:
                     _t.sem_wait_seconds += waited
-            extra = {"provider": self._provider} if self._provider else {}
+            extra = self._session_config()
             session = await self._client.create_session(
                 model=self._model,
                 system_message={"mode": "replace", "content": system},

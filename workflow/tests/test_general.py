@@ -417,10 +417,29 @@ class GeneralTests(unittest.TestCase):
                 return super().__call__(source, directory)
         chat = Chat([translation])
         report = self.execute(bundle, claim, chat, verifier=BrokenProof())
-        self.assertFalse(report["completed"])
+        self.assertTrue(report["completed"])
+        self.assertEqual(report["properties"], [])
+        self.assertEqual(len(report["infrastructure_failures"]), 1)
         self.assertFalse(report["findings"])
         self.assertIn("Unrecognized command or argument", report["errors"][0])
         self.assertEqual(len(chat.prompts), 1)
+
+    def test_infrastructure_failure_does_not_skip_later_properties(self):
+        from unittest.mock import AsyncMock
+        from nfv_workflow.outcomes import InferenceFailure, ResourcesExhausted
+        bundle, claim, _ = fixture()
+        claim = select_properties([claim], bundle)[0]
+        later = {**claim, "id": "c" * 20}
+        with patch("nfv_workflow.general.select_properties", return_value=[claim, later]), \
+                patch("nfv_workflow.general.run_property", new=AsyncMock(side_effect=[
+                    InferenceFailure("No response was returned"), ResourcesExhausted("entry deadline")
+                ])) as analyze:
+            report = self.execute(bundle, claim, Chat([]))
+        self.assertEqual(analyze.await_count, 2)
+        self.assertTrue(report["completed"])
+        self.assertEqual(len(report["infrastructure_failures"]), 1)
+        self.assertEqual(report["properties"][0]["id"], later["id"])
+        self.assertEqual(report["properties"][0]["status"], "resources exhausted")
 
     def test_proof_repair_cannot_replace_computation(self):
         bundle, claim, translation = fixture(invariant=False)

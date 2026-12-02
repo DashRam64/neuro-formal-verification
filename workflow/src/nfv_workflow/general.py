@@ -18,7 +18,8 @@ from .general_gates import (BACKEND, annotate, clauses, clean_code, final_gate,
                             remove_requirement, validate_translation, with_postconditions, witness_bridge)
 from .github import Abstain
 from .model import normalize, validate_claim
-from .outcomes import EXHAUSTED, INVALID, REFUTED, VERIFIED, InferenceFailure, ResourcesExhausted
+from .outcomes import (EXHAUSTED, INVALID, REFUTED, VERIFIED, InfrastructureFailure,
+                       InferenceFailure, ResourcesExhausted)
 from .source_context import (LANGUAGES, caller_first, check_request, diagnostics,
                              function_catalog, quoted_context, scoped_context)
 ALIASES = {"c++": "cpp", "c#": "csharp", "js": "javascript", "ts": "typescript", "py": "python",
@@ -68,7 +69,7 @@ LANGUAGE_GUIDES = {
 }
 
 
-class ToolFailure(RuntimeError):
+class ToolFailure(InfrastructureFailure):
     """Infrastructure failure, not a refutation or a syntax-repair opportunity."""
 
 
@@ -156,7 +157,7 @@ def save(path, value):
     path.write_text(json.dumps(value, indent=2), encoding="utf-8")
 
 
-def json_answer(text):
+def json_answer(text, *, draft=False):
     text = text.strip()
     if text.startswith("```json") and text.endswith("```"):
         text = text[7:-3].strip()
@@ -169,6 +170,8 @@ def json_answer(text):
         message = str(result.get("diagnostic", "No usable model was produced"))
         if result["failure"] == EXHAUSTED:
             raise ResourcesExhausted(message)
+        if draft:
+            return result
         raise Abstain(message)
     if isinstance(result, dict) and result.get("abstain"):
         raise Abstain(str(result["abstain"]))
@@ -573,7 +576,10 @@ async def run(bundle, properties, output, chat, limits=None, verifier=None, *, b
     output.mkdir(parents=True, exist_ok=True)
     report = {"schema": 3, "mode": "general-model-analysis", "completed": False, "identity": bundle["identity"],
               "limits": asdict(limits), "findings": [], "verified": [], "failures": [],
-              "errors": [], "properties": [], "backend": backend}
+              "errors": [], "properties": [], "infrastructure_failures": [], "backend": backend}
+    if chat is not None:
+        from .chat import inference_policy
+        report["inference"] = inference_policy()
     if backend == "lean":
         report["followup_status"] = "Lean keeps all assumptions frozen; optional simplification and candidate-fix follow-ups are not supported."
     account = getattr(chat, "account", None)
@@ -599,6 +605,7 @@ async def run(bundle, properties, output, chat, limits=None, verifier=None, *, b
             entry["origin"] = claim["origin"]
         entry.update(formalized=None, status=INVALID)
         report["properties"].append(entry)
+        infrastructure_failure = False
         try:
             finding = await analyze(claim, bundle, chat, output / claim["id"], limits, verifier)
             if finding["kind"] == "conditional-model-verification":
@@ -607,11 +614,18 @@ async def run(bundle, properties, output, chat, limits=None, verifier=None, *, b
             else:
                 entry["status"] = REFUTED
                 report["findings"].append(finding)
+        except InfrastructureFailure as exc:
+            infrastructure_failure = True
+            report["properties"].pop()
+            failure = {**entry, "kind": "inference" if isinstance(exc, InferenceFailure) else "verifier",
+                       "error_type": type(exc).__name__, "diagnostic": str(exc)[:3000]}
+            failure.pop("status")
+            report["infrastructure_failures"].append(failure)
+            report["errors"].append(failure["diagnostic"])
+            save(output / claim["id"] / "infrastructure-failure.json", failure)
         except Exception as exc:
             entry["status"] = EXHAUSTED if isinstance(exc, (ResourcesExhausted, TimeoutError)) else INVALID
             entry["diagnostic"] = str(exc)[:3000]
-            if isinstance(exc, (ToolFailure, InferenceFailure)):
-                report["errors"].append(str(exc))
             failure = {"id": claim["id"], "reason": entry["status"], "diagnostic": entry["diagnostic"]}
             report["failures"].append(failure)
             save(output / claim["id"] / "failure.json", failure)
@@ -620,12 +634,12 @@ async def run(bundle, properties, output, chat, limits=None, verifier=None, *, b
             if translation.exists():
                 entry["formalized"] = json.loads(translation.read_text(encoding="utf-8")).get("original_ensures")
             save(output / "report.json", report)
-        if report["errors"]:
-            return report
-        print(json.dumps({"event": "property_completed", "property": claim["id"], "status": entry["status"],
+        print(json.dumps({"event": "property_completed", "property": claim["id"],
+                          "status": "infrastructure failure" if infrastructure_failure else entry["status"],
                           "properties_completed": checked, "properties_total": total,
                           "properties_remaining": total - checked}), flush=True)
-    report["completed"] = not report["errors"]
+    report["completed"] = (len(report["properties"]) + len(report["infrastructure_failures"]) == total
+                           and len(report["errors"]) == len(report["infrastructure_failures"]))
     save(output / "report.json", report)
     return report
 

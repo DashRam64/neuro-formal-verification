@@ -297,6 +297,8 @@ the nightly benchmark selects either reviewer backend and defaults to Dafny.
 ## Conventions
 
 - Develop on `dev`, or use feature branches/PRs targeting `dev`.
+- Preserve intermediate commits when merging pull requests, including releases
+  from `dev` to `main`. Use merge commits; do not squash-merge.
 - Do not commit personal or local files: `prompts.txt`, `.vscode/`,
   `.github/skills/agentic-workflows/` (from `gh aw init`), `.nfv-work/`, `.nfv-scratch/`.
 - Keep docs concise and user-facing: describe the current behaviour, with no

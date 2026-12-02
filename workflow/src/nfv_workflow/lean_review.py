@@ -19,14 +19,45 @@ from . import read_prompt
 from .check import Verifier
 from .general_gates import NAME, validate_metadata
 from .github import Abstain
-from .outcomes import ResourcesExhausted
+from .outcomes import INVALID, ResourcesExhausted
 from .source_context import check_request, diagnostics, scoped_context
 
-TYPES = frozenset(("Int", "Nat", "Bool", "List Int", "List Nat", "List Bool"))
+SCALARS = frozenset(("Int", "Nat", "Bool", "String"))
+CONSTRUCTORS = {"List": 1, "Option": 1, "Prod": 2, "Sum": 2}
 CONTRACT_MARKER = "-- synth: trusted whole-property contracts\n"
 SRC = re.compile(r"^\s*--\s*src:\s*([^:]+):(\d+)\s*\|\s?(.*?)\s*$")
 SYNTH = re.compile(r"^\s*--\s*synth:\s*(.+)$")
 SYNTH_CODE = re.compile(r"(?:import Std|def nfv_(?:domain|property|goal)\b.*)")
+
+
+def value_type(typ):
+    if not isinstance(typ, str) or len(typ) > 160 or not re.fullmatch(r"[A-Za-z ()]+", typ):
+        raise Abstain("Unsupported Lean value type")
+    tokens = re.findall(r"[A-Za-z]+|[()]", typ)
+
+    def parse(index, depth, atom=False):
+        if index >= len(tokens) or depth > 8:
+            raise Abstain("Invalid or excessively nested Lean value type")
+        name, index = tokens[index], index + 1
+        if name == "(":
+            result, index = parse(index, depth + 1)
+            if index >= len(tokens) or tokens[index] != ")":
+                raise Abstain("Unbalanced Lean value type")
+            return result, index + 1
+        if name in SCALARS:
+            return (name,), index
+        if name not in CONSTRUCTORS or atom:
+            raise Abstain("Unsupported Lean value constructor or missing type parentheses")
+        children = []
+        for _ in range(CONSTRUCTORS[name]):
+            child, index = parse(index, depth + 1, atom=True)
+            children.append(child)
+        return (name, *children), index
+
+    result, index = parse(0, 0)
+    if index != len(tokens):
+        raise Abstain("Unexpected tokens in Lean value type")
+    return result
 
 
 def parameters(translation):
@@ -36,12 +67,14 @@ def parameters(translation):
     names = []
     for item in values:
         if (not isinstance(item, dict) or set(item) != {"name", "type"}
-                or not NAME.fullmatch(item["name"]) or item["type"] not in TYPES
+                or not NAME.fullmatch(item["name"])
                 or item["name"].startswith("nfv_") or item["name"] == "result"):
             raise Abstain("Unsupported Lean parameter; preserve source domains or report a modeling limitation")
+        value_type(item["type"])
         names.append(item["name"])
-    if len(set(names)) != len(names) or translation["result_type"] not in TYPES:
-        raise Abstain("Duplicate Lean parameters or unsupported result type")
+    if len(set(names)) != len(names):
+        raise Abstain("Duplicate Lean parameters")
+    value_type(translation["result_type"])
     return values
 
 
@@ -115,13 +148,45 @@ def validate_translation(translation, claim, bundle):
 
 
 def literal(value, typ):
-    if typ == "Bool" and type(value) is bool:
-        return "true" if value else "false"
-    if typ in ("Int", "Nat") and type(value) is int and abs(value) <= 2**128 and (typ != "Nat" or value >= 0):
-        return f"({value} : {typ})"
-    if typ.startswith("List ") and isinstance(value, list) and len(value) <= 100:
-        return "([" + ", ".join(literal(item, typ[5:]) for item in value) + f"] : {typ})"
-    raise Abstain("Lean witness must give concrete type-correct values, not expressions")
+    remaining = 4096
+
+    def text(tree):
+        return tree[0] + "".join(" " + (text(child) if len(child) == 1 else f"({text(child)})")
+                                for child in tree[1:])
+
+    def encode(item, tree):
+        nonlocal remaining
+        remaining -= 1
+        if remaining < 0:
+            raise Abstain("Lean witness exceeds the concrete value-size budget")
+        name = tree[0]
+        if name == "Bool" and type(item) is bool:
+            return "true" if item else "false"
+        if name in ("Int", "Nat") and type(item) is int and abs(item) <= 2**128 and (name != "Nat" or item >= 0):
+            return f"({item} : {name})"
+        if name == "String" and isinstance(item, str) and len(item) <= 1000:
+            if any(0xD800 <= ord(char) <= 0xDFFF for char in item):
+                raise Abstain("Lean String witness contains a non-scalar Unicode code point")
+            remaining -= len(item)
+            if remaining < 0:
+                raise Abstain("Lean witness exceeds the concrete value-size budget")
+            return "(String.mk [" + ", ".join(f"Char.ofNat {ord(char)}" for char in item) + "])"
+        if name == "List" and isinstance(item, list) and len(item) <= 100:
+            return "([" + ", ".join(encode(child, tree[1]) for child in item) + f"] : {text(tree)})"
+        if name == "Option":
+            if item is None:
+                return f"(none : {text(tree)})"
+            if isinstance(item, dict) and set(item) == {"some"}:
+                return f"(some {encode(item['some'], tree[1])} : {text(tree)})"
+        if name == "Prod" and isinstance(item, list) and len(item) == 2:
+            return f"({encode(item[0], tree[1])}, {encode(item[1], tree[2])})"
+        if name == "Sum" and isinstance(item, dict) and len(item) == 1:
+            for tag, child in zip(("inl", "inr"), tree[1:]):
+                if tag in item:
+                    return f"(Sum.{tag} {encode(item[tag], child)} : {text(tree)})"
+        raise Abstain("Lean witness must give concrete type-correct JSON values, not expressions")
+
+    return encode(value, value_type(typ))
 
 
 def domain_goal(translation):
@@ -197,13 +262,30 @@ async def run_property(claim, bundle, chat, directory, limits, verifier=None):
                 record[field] = getattr(response, field)
         transcript.append(record)
         save(directory / "model-transcript.json", transcript)
-        return json_answer(response.text)
+        try:
+            return json_answer(response.text, draft=stage in ("translation", "syntax-repair"))
+        except json.JSONDecodeError as exc:
+            diagnostic = "Response must be a single JSON object without surrounding prose: " + str(exc)
+            save(directory / "response-errors" / f"{len(transcript)}.json",
+                 {"stage": stage, "diagnostic": diagnostic})
+            if stage in ("translation", "syntax-repair"):
+                return {"response_error": diagnostic}
+            raise
 
+    declined = set()
     draft = await ask("translation", {"instruction": "Translate the whole selected property into Lean.",
                                       "source_context": context})
     for attempt in range(limits.syntax_rounds + 1):
         budget()
+        repeated_refusal = False
         try:
+            if isinstance(draft, dict) and set(draft) == {"response_error"}:
+                raise Abstain(str(draft["response_error"]))
+            if isinstance(draft, dict) and draft.get("failure") == INVALID:
+                diagnostic = str(draft.get("diagnostic", "No usable model was produced"))
+                repeated_refusal = diagnostic in declined
+                declined.add(diagnostic)
+                raise Abstain(diagnostic)
             translation = {**draft, "backend": "lean", "model": assemble(draft)}
             mapped = validate_translation(translation, claim, bundle)
             scope = context["source_scope"]
@@ -225,6 +307,8 @@ async def run_property(claim, bundle, chat, directory, limits, verifier=None):
         except (Abstain, KeyError, TypeError, ValueError) as exc:
             result = {"outcome": "audit_failure", "stderr": str(exc)}
         save(directory / "drafts" / f"{attempt}.json", {"translation": draft, "typecheck": result})
+        if repeated_refusal:
+            raise Abstain("Repeated Lean translation refusal; no further draft calls: " + diagnostic[:2000])
         if result.get("outcome") == "verified" and result.get("exit_code") == 0 and result.get("mode") == "typecheck":
             break
         if result.get("outcome") == "timeout":
@@ -236,7 +320,12 @@ async def run_property(claim, bundle, chat, directory, limits, verifier=None):
         draft = await ask("syntax-repair", {
             "instruction": "Return a complete corrected draft JSON. Preserve the immutable source property "
                            "and all its obligations; do not narrow inputs or replace unsupported semantics "
-                           "by a successful abstraction. This is the last stage allowed to change computation.",
+                           "by a successful abstraction. If translation was declined, reconsider the "
+                           "specific limitation using the captured documented domain and a faithful supported "
+                           "representation; return a complete translation or a specific explicit failure, "
+                           "never invented semantics. If the same unsupported limitation remains, repeat "
+                           "the earlier failure diagnostic verbatim, not a rephrasing. "
+                           "This is the last stage allowed to change computation.",
             "source_context": context, "draft": draft, "typecheck": diagnostics(result)})
     model = translation["model"]
     save(directory / "translation.json", translation)
@@ -268,21 +357,41 @@ async def run_property(claim, bundle, chat, directory, limits, verifier=None):
                 return {"proposition": proposition, "tactics": tactics, "source": source, "result": result,
                         "evidence": f"{claim['id']}/{stage}/{attempt}/model.lean",
                         "sha256": hashlib.sha256(source.encode()).hexdigest()}
-            if attempt >= repairs:
+            diagnostic = diagnostics(result)
+            while attempt < repairs:
+                counters["verification_repairs" if verification else "proof_repairs"] += 1
+                attempt += 1
+                try:
+                    response = await ask("verification-repair" if verification else "proof-repair", {
+                        "instruction": "Return ONLY {\"tactics\":\"indented Lean tactic body\"}, or "
+                                       "{\"unproved\":\"specific reason\"} if this proof cannot be completed. "
+                                       "An unproved response is inconclusive, not proof of the opposite. "
+                                       "Never change the frozen model, whole property, domain, witness or "
+                                       "theorem statement. Use bundled Std, no Mathlib, commands, sorry or "
+                                       "extra axioms. No prose or Markdown outside the JSON object.",
+                        "source_context": context, "frozen_model": model, "proposition": proposition,
+                        "previous_tactics": tactics, "diagnostics": diagnostic})
+                except json.JSONDecodeError as exc:
+                    diagnostic = {"response_error": str(exc),
+                                  "previous_response": transcript[-1]["response"][:2000]}
+                    continue
+                if (isinstance(response, dict) and set(response) == {"unproved"}
+                        and isinstance(response["unproved"], str) and response["unproved"].strip()):
+                    save(directory / stage / "unproved.json", {"diagnostic": response["unproved"]})
+                    if search is not None:
+                        search["diagnostic"] = response["unproved"]
+                        save(directory / "refutation-search.json", refutation_log)
+                    if result.get("outcome") == "timeout" and stage == "input-domain":
+                        raise ResourcesExhausted(f"Lean {stage} exceeded its verifier budget")
+                    return None
+                if not isinstance(response, dict) or set(response) != {"tactics"} or not isinstance(response["tactics"], str):
+                    raise Abstain("Lean proof repair attempted to replace frozen computation or metadata")
+                tactics = response["tactics"]
+                break
+            else:
                 if result.get("outcome") == "timeout" and stage == "input-domain":
                     raise ResourcesExhausted(f"Lean {stage} exceeded its verifier budget")
                 return None
-            counters["verification_repairs" if verification else "proof_repairs"] += 1
-            attempt += 1
-            response = await ask("verification-repair" if verification else "proof-repair", {
-                "instruction": "Return ONLY {\"tactics\":\"indented Lean tactic body\"}. Never change the "
-                               "frozen model, whole property, domain, witness or theorem statement. "
-                               "Use bundled Std, no Mathlib, commands, sorry or extra axioms.",
-                "source_context": context, "frozen_model": model, "proposition": proposition,
-                "previous_tactics": tactics, "diagnostics": diagnostics(result)})
-            if not isinstance(response, dict) or set(response) != {"tactics"} or not isinstance(response["tactics"], str):
-                raise Abstain("Lean proof repair attempted to replace frozen computation or metadata")
-            tactics = response["tactics"]
 
     positive = await prove("verification", "nfv_goal", repairs=limits.proof_rounds_verif, verification=True)
     if positive:
@@ -297,20 +406,27 @@ async def run_property(claim, bundle, chat, directory, limits, verifier=None):
         seen_witnesses, valid_candidates = set(), 0
         verification_result = diagnostics(proof_log[-1]["result"])
         for candidate in range(limits.num_refut):
-            response = await ask("witness", {
-                "instruction": "Return ONLY witness, explanation and optional presentation. Bind EVERY input "
-                               "to a concrete JSON integer, boolean or list, different from every previous "
-                               "witness. Do not change any frozen model metadata.",
-                "source_context": context, "translation": translation, "verification": verification_result,
-                "previous_attempts": [
-                    {key: value for key, value in record.items()
-                     if key in ("witness", "diagnostic", "last_check")} for record in refutation_log]})
+            counters["witness_attempts"] += 1
+            repair_budget = rounds + (candidate < remainder)
+            try:
+                response = await ask("witness", {
+                    "instruction": "Return ONLY witness, explanation and optional presentation in one JSON "
+                                   "object, without surrounding prose or Markdown. Bind EVERY input "
+                                   "to a type-correct concrete JSON value using the supported value encodings, "
+                                   "different from every previous witness. Do not change any frozen model metadata.",
+                    "source_context": context, "translation": translation, "verification": verification_result,
+                    "previous_attempts": [
+                        {key: value for key, value in record.items()
+                         if key in ("witness", "diagnostic", "last_check")} for record in refutation_log]})
+            except json.JSONDecodeError as exc:
+                refutation_log.append({"witness": None, "repair_budget": repair_budget, "checks": [],
+                                       "diagnostic": "Malformed Lean witness JSON: " + str(exc)})
+                save(directory / "refutation-search.json", refutation_log)
+                continue
             if (not isinstance(response, dict) or not {"witness", "explanation"} <= set(response)
                     or set(response) - {"witness", "explanation", "presentation"}):
                 raise Abstain("Lean witness response attempted to replace frozen translation metadata")
-            counters["witness_attempts"] += 1
             candidate_translation = {**translation, **response}
-            repair_budget = rounds + (candidate < remainder)
             record = {"witness": response["witness"], "repair_budget": repair_budget, "checks": []}
             refutation_log.append(record)
             save(directory / "refutation-search.json", refutation_log)

@@ -50,7 +50,7 @@ class LeaderboardTests(unittest.TestCase):
                   {"correct": {"correct": 0, "incorrect": 0, "abstain": total},
                    "incorrect": {"correct": 0, "incorrect": 0, "abstain": 0}})
         predictions = {label: sum(cells[label] for cells in matrix.values())
-                       for label in benchmark.PREDICTIONS}
+                       for label in (*benchmark.LABELS, "abstain")}
         decisive = predictions["correct"] + predictions["incorrect"]
         matched = matrix["correct"]["correct"] + matrix["incorrect"]["incorrect"]
         stamp = f"2026-11-{day:02}T03:00:00+00:00"
@@ -89,7 +89,25 @@ class LeaderboardTests(unittest.TestCase):
         self.assertEqual(len(data["leaderboard"]), 3)
         self.assertEqual(data["leaderboard"][0]["run"]["release_sha"], RELEASE)
         self.assertEqual(data["leaderboard"][0]["backend"], "dafny")
-        self.assertEqual(data["leaderboard"][0]["labels"], {"verified": 100, "refuted": 80, "abstain": 26})
+        self.assertEqual(data["leaderboard"][0]["labels"],
+                         {"verified": 100, "refuted": 80, "abstain": 26, "infrastructure_failure": 0})
+
+    def test_settled_infrastructure_failures_are_visible_and_keep_the_full_denominator(self):
+        summary, url = self.record()
+        for cells in summary["matrix"].values():
+            cells[benchmark.INFRASTRUCTURE] = 0
+        summary["matrix"]["correct"]["abstain"] -= 1
+        summary["matrix"]["correct"][benchmark.INFRASTRUCTURE] = 1
+        summary["predictions"]["abstain"] -= 1
+        summary["predictions"][benchmark.INFRASTRUCTURE] = 1
+        summary.update(evaluated=205, attempted=206, infrastructure_failures=1)
+        data = self.data([(summary, url)])
+        self.assertEqual(data["leaderboard"][0]["infrastructure_failures"], 1)
+        self.assertEqual(data["leaderboard"][0]["accuracy"], summary["matched"] / 206)
+        self.assertIn("Infra failures", leaderboard.render_site(data))
+        summary["attempted"] = 205
+        with self.assertRaisesRegex(Abstain, "completion"):
+            self.data([(summary, url)])
 
     def test_best_successful_attempt_wins_without_pilots_or_failed_retries(self):
         success = self.record(attempt=2)

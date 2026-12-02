@@ -27,6 +27,7 @@ from .cli import audit, audit_limits, load, save
 from .general import Limits, select_properties, validate_finding, validate_verification
 from .github import Abstain, GitHub, repository, sha
 from .outcomes import EXHAUSTED, INVALID, REFUTED, VERIFIED
+from .outcomes import InfrastructureFailure
 from .publish import text
 from .source_context import function_catalog
 
@@ -35,7 +36,8 @@ TOTAL = 206
 ENTRY_COUNTS = (5, TOTAL)
 SHARD_SIZE = 8
 LABELS = ("correct", "incorrect")
-PREDICTIONS = (*LABELS, "abstain")
+INFRASTRUCTURE = "infrastructure_failure"
+PREDICTIONS = (*LABELS, "abstain", INFRASTRUCTURE)
 CASE_ID = re.compile(r"case-[a-f0-9]{32}")
 USAGE_FIELDS = ("api_calls", "input_tokens", "output_tokens", "nano_aiu")
 DASHBOARD_TITLE = "Nightly nfv-micro-bench evaluation dashboard"
@@ -125,6 +127,8 @@ def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None,
            "dataset_sha256": hashlib.sha256(Path(dataset).read_bytes()).hexdigest(),
            "tool": "nfv", "backend": backend,
            "started_at": now(), "total": count, "shards": shards, "billing": "personal-pat"}
+    from .chat import inference_policy
+    run["inference"] = inference_policy()
     if backend == "lean":
         run["evidence_protocol"] = LEAN_EVIDENCE_PROTOCOL
     # Frozen dataset order alternates reference/mutant; do not expose that order.
@@ -239,6 +243,36 @@ def prediction(report, case, *, backend="dafny"):
     return "abstain"
 
 
+def validate_infrastructure_failure(directory, case, run):
+    directory = Path(directory)
+    failure = load(directory / "infrastructure-failure.json")
+    if (failure.get("schema") != 1 or failure.get("kind") != "nfv-infrastructure-failure"
+            or failure.get("case_id") != case["id"] or failure.get("input_sha256") != digest(case)
+            or failure.get("backend") != run_backend(run)
+            or failure.get("limits") != run["limits"]
+            or failure.get("inference") != run.get("inference")
+            or not isinstance(failure.get("diagnostic"), str) or not failure["diagnostic"].strip()
+            or failure.get("error_type") not in ("InfrastructureFailure", "InferenceFailure", "ToolFailure")):
+        raise Abstain("Invalid case-bound infrastructure failure evidence")
+    report_path = directory / "report.json"
+    report_hash = hashlib.sha256(report_path.read_bytes()).hexdigest() if report_path.exists() else None
+    if report_hash != failure.get("report_sha256"):
+        raise Abstain("Infrastructure failure report changed")
+    if report_hash is not None:
+        report = load(report_path)
+        claims = select_properties(case["properties"], case["bundle"])
+        failures = report.get("infrastructure_failures", [])
+        if (report.get("completed") is not True or report["identity"] != case["bundle"]["identity"]
+                or report.get("backend", "dafny") != run_backend(run)
+                or report["limits"] != run["limits"] or report.get("inference") != run.get("inference")
+                or report["properties"] or report["findings"] or report["verified"] or report["failures"]
+                or len(failures) != 1 or failures[0]["id"] != claims[0]["id"]
+                or failures[0]["kind"] not in ("inference", "verifier")
+                or report["errors"] != [failures[0]["diagnostic"]]):
+            raise Abstain("Infrastructure failure disagrees with the settled native report")
+    return failure
+
+
 def worker(payload_path, output):
     from .followups import Options
 
@@ -253,6 +287,9 @@ def worker(payload_path, output):
     run = payload["run"]
     backend = run_backend(run)
     limits = Limits(**run["limits"])
+    from .chat import inference_policy
+    if run.get("inference") != inference_policy():
+        raise Abstain("Benchmark inference settings changed after preparation")
     if limits.minimize_assumptions is not False or env.get("NFV_MODEL") != run["model"]:
         raise Abstain("Benchmark model or no-minimization policy changed")
     output = Path(output)
@@ -277,17 +314,32 @@ def worker(payload_path, output):
             report = load(directory / "report.json")
             if report["limits"] != run["limits"]:
                 raise Abstain("Benchmark audit did not use the frozen PR-review budgets")
+            if report.get("inference") != run["inference"]:
+                raise Abstain("Benchmark audit did not use the frozen inference settings")
             label = prediction(report, case, backend=backend)
+            status = report["properties"][0]["status"]
+        except InfrastructureFailure as exc:
+            report_path = directory / "report.json"
+            failure = {"schema": 1, "kind": "nfv-infrastructure-failure", "case_id": case["id"],
+                       "input_sha256": digest(case), "backend": backend, "limits": run["limits"],
+                       "inference": run["inference"], "error_type": type(exc).__name__,
+                       "diagnostic": str(exc)[:3000],
+                       "report_sha256": hashlib.sha256(report_path.read_bytes()).hexdigest()
+                       if report_path.exists() else None}
+            save(directory / "infrastructure-failure.json", failure)
+            validate_infrastructure_failure(directory, case, run)
+            label, status = INFRASTRUCTURE, "infrastructure failure"
+            print(f"NFV infrastructure failure for {case['id']}: {exc}", file=sys.stderr, flush=True)
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             result["errors"].append(f"{case['id']}: {exc}")
             save(target, result)
             raise
         result["rows"].append({"id": case["id"], "prediction": label,
-                               "status": report["properties"][0]["status"],
+                               "status": status,
                                "elapsed_seconds": time.monotonic() - started})
         save(target, result)
         print(json.dumps({"event": "benchmark_case_completed", "id": case["id"],
-                          "status": report["properties"][0]["status"]}), flush=True)
+                          "status": status}), flush=True)
     result["completed"] = True
     save(target, result)
     from .sandbox import submit
@@ -383,7 +435,12 @@ def summarize(prepared, evidence, output, workers_succeeded=True, usage_director
             if result != original:
                 raise Abstain("Conflicting primary and backup benchmark checkpoints")
             for row in result["rows"]:
-                for name in ("input.json", "report.json"):
+                names = ("input.json", "infrastructure-failure.json") if row["prediction"] == INFRASTRUCTURE else (
+                    "input.json", "report.json")
+                if (row["prediction"] == INFRASTRUCTURE
+                        and load(path.parent / row["id"] / "infrastructure-failure.json").get("report_sha256")):
+                    names += ("report.json",)
+                for name in names:
                     if load(path.parent / row["id"] / name) != load(original_path.parent / row["id"] / name):
                         raise Abstain("Conflicting primary and backup benchmark audit evidence")
             continue
@@ -401,9 +458,17 @@ def summarize(prepared, evidence, output, workers_succeeded=True, usage_director
             directory = path.parent / key
             if load(directory / "input.json") != inputs[key]:
                 raise Abstain("Captured benchmark input changed")
+            if row["prediction"] == INFRASTRUCTURE:
+                validate_infrastructure_failure(directory, inputs[key], run)
+                if row["status"] != "infrastructure failure":
+                    raise Abstain("Infrastructure failure has a property-analysis status")
+                rows[key] = {**expected[key], **row}
+                continue
             report = load(directory / "report.json")
             if report["limits"] != run["limits"]:
                 raise Abstain("Recorded audit budgets disagree with the frozen run")
+            if report.get("inference") != run.get("inference"):
+                raise Abstain("Recorded inference settings disagree with the frozen run")
             label = prediction(report, inputs[key], backend=run_backend(run))
             if row["prediction"] != label or row["status"] != report["properties"][0]["status"]:
                 raise Abstain("Recorded prediction disagrees with native proof evidence")
@@ -427,15 +492,18 @@ def summarize(prepared, evidence, output, workers_succeeded=True, usage_director
     matrix = {label: dict.fromkeys(PREDICTIONS, 0) for label in LABELS}
     for row in rows.values():
         matrix[row["label"]][row["prediction"]] += 1
-    decisive = sum(row["prediction"] != "abstain" for row in rows.values())
+    decisive = sum(row["prediction"] in LABELS for row in rows.values())
     matched = sum(row["prediction"] == row["label"] for row in rows.values())
-    evaluated = sum(row["status"] != "not evaluated" for row in rows.values())
-    completed = evaluated == total and len(seen_shards) == shards and not errors
+    infrastructure = sum(row["prediction"] == INFRASTRUCTURE for row in rows.values())
+    attempted = sum(row["status"] != "not evaluated" for row in rows.values())
+    evaluated = attempted - infrastructure
+    completed = attempted == total and len(seen_shards) == shards and not errors
     finished = now()
     elapsed = (datetime.fromisoformat(finished) - datetime.fromisoformat(run["started_at"])).total_seconds()
     summary = {"schema": 1, "run": run, "completed": completed, "finished_at": finished,
                "elapsed_seconds": elapsed,
-               "evaluated": evaluated, "not_evaluated": total - evaluated,
+               "evaluated": evaluated, "attempted": attempted, "infrastructure_failures": infrastructure,
+               "not_evaluated": total - attempted,
                "predictions": {label: sum(row["prediction"] == label for row in rows.values())
                                for label in PREDICTIONS},
                "matrix": matrix, "matched": matched, "decisive": decisive,
@@ -465,22 +533,29 @@ def render(summary):
     answered = summary["answered_accuracy"]
     lines = [f"<!-- nfv-micro-bench:{run['repository']}:{run['run_id']} -->",
              "# nfv-micro-bench " + ("five-entry pilot" if total == 5 else "nightly") + " statistics", "",
-             f"**Complete {kind}.**" if summary["completed"] else f"**PARTIAL {kind}; operational failures or unevaluated entries remain.**",
-             f"Evaluated **{summary['evaluated']}/{total}** entries. [Run and evidence artifacts]({url}).", "",
+             (f"**Complete {kind}" + (" with infrastructure failures.**" if summary.get("infrastructure_failures")
+                                      else ".**")) if summary["completed"]
+             else f"**PARTIAL {kind}; interrupted or unevaluated entries remain.**",
+             f"Attempted **{summary.get('attempted', summary['evaluated'])}/{total}** entries; "
+             f"native outcomes **{summary['evaluated']}**, infrastructure failures "
+             f"**{summary.get('infrastructure_failures', 0)}**. [Run and evidence artifacts]({url}).", "",
              f"NFV `{text(run['release_sha'])}`; backend `{text(run.get('backend', 'dafny'))}`; "
              f"model `{text(run['model'])}`; personal PAT billing.",
              f"Dataset SHA-256: `{text(run['dataset_sha256'])}`.",
              f"Started: {text(run['started_at'])}; finished: {text(summary['finished_at'])}.", "",
              f"Elapsed wall time, including worker queueing: **{summary['elapsed_seconds']:.0f} seconds**.", "",
-             "| Ground-truth label | Predicted correct | Predicted incorrect | Abstain / not evaluated |",
-             "|---|---:|---:|---:|"]
+             "| Ground-truth label | Predicted correct | Predicted incorrect | Abstain / not evaluated | Infra failure |",
+             "|---|---:|---:|---:|---:|"]
     for label in LABELS:
         cells = summary["matrix"][label]
-        lines.append(f"| {label} | {cells['correct']} | {cells['incorrect']} | {cells['abstain']} |")
+        lines.append(f"| {label} | {cells['correct']} | {cells['incorrect']} | {cells['abstain']} | "
+                     f"{cells.get(INFRASTRUCTURE, 0)} |")
     lines += ["", f"**Overall accuracy:** {summary['accuracy']:.2%} ({summary['matched']}/{total}).",
               f"**Coverage:** {summary['coverage']:.2%} ({summary['decisive']}/{total}).",
               "**Accuracy among decisive results:** " + ("N/A." if answered is None else f"{answered:.2%}."),
               "", "Verification proof -> correct; otherwise witnessed refutation proof -> incorrect; otherwise abstain.",
+              "Infrastructure failures are terminal operational results, not formal verdicts or proof-search abstentions; "
+              "they remain in the full denominator and do not prevent later entries from running.",
               "Repository-context collection, assumption/failure minimization, shorter-property generation and candidate-fix generation are disabled.",
               "This evaluates the shared PR classifier with supplied specifications, not PR intent extraction or the paper pipeline.",
               "Results concern translated models under stated assumptions, not confirmed source bugs or source-correctness proofs. "
@@ -489,6 +564,15 @@ def render(summary):
         lines += [f"Actions run created (UTC): {text(summary['publication_run_created_at'])}.", ""]
     if total == 5:
         lines += ["Five-entry pilot only; this is not a full-dataset accuracy estimate.", ""]
+    if run.get("continuation"):
+        continuation = run["continuation"]
+        source_url = (f"https://github.com/{run['repository']}/actions/runs/"
+                      f"{continuation['source_run_id']}")
+        lines += [f"Checkpoint continuation of [the original run]({source_url}): "
+                  f"retains {continuation['reused']} completed entries and retries only "
+                  f"{continuation['pending']} unfinished entries with the original reviewer "
+                  "revision, model and budgets. Credits include both attempts; the original "
+                  "run and its failures remain unchanged.", ""]
     if summary.get("recovered_shards"):
         lines += [f"Recovered **{len(summary['recovered_shards'])} shard checkpoints** from backup agent artifacts "
                   "without rerunning inference; the same native evidence checks apply.", ""]
@@ -510,7 +594,7 @@ def render(summary):
         lines += ["| Abstention reason | Entries |", "|---|---:|"]
         lines += [f"| {text(reason)} | {count} |" for reason, count in sorted(summary["abstention_reasons"].items())]
     lines += ["", "**Verdict counts:** " + ", ".join(
-        f"{label}={summary['predictions'][label]}" for label in PREDICTIONS) + "."]
+        f"{label}={summary['predictions'].get(label, 0)}" for label in PREDICTIONS) + "."]
     if summary["errors"]:
         lines += ["", "**Operational failures:**"]
         lines += [f"- {text(error)}" for error in summary["errors"]]
@@ -670,7 +754,7 @@ def selected_records(records):
 def completed_full_records(records):
     return [record for record in selected_records(records) if record[0]["completed"] is True
             and record[0]["run"]["total"] == TOTAL
-            and record[0]["evaluated"] == TOTAL and not record[0]["errors"]]
+            and record[0].get("attempted", record[0]["evaluated"]) == TOTAL and not record[0]["errors"]]
 
 
 def percentage(value):
@@ -681,7 +765,8 @@ def dashboard_body(repo, records, archives, legacy):
     records = selected_records(records)
     complete = completed_full_records(records)
     lines = [f"<!-- nfv-benchmark-dashboard:{repo} -->", f"# {DASHBOARD_TITLE}", "",
-             "Latest completed full **206-entry** run; pilots and partial/failed sweeps never replace it.",
+             "Latest completed full **206-entry** run; pilots and interrupted sweeps never replace it. "
+             "Completed runs retain explicit infrastructure failures in the denominator.",
              "Precision means accuracy among decisive results, not incorrect-class precision.", ""]
 
     def row(record):
@@ -690,6 +775,7 @@ def dashboard_body(repo, records, archives, legacy):
         revision = sha(run["release_sha"])
         date = utc_date(summary["publication_run_created_at"]).strftime("%Y-%m-%d")
         status = ("Complete" if summary["completed"] else "PARTIAL / failed") + f" ({run['total']})"
+        status += f"; infra={summary.get('infrastructure_failures', 0)}"
         precision = summary["answered_accuracy"]
         credits = summary.get("ai_credits")
         aic = credits.get("total") if credits is not None else None
@@ -774,7 +860,8 @@ def write_card(records, output):
     date = utc_date(summary["publication_run_created_at"]).strftime("%Y-%m-%d")
     lines = [
         ("nfv-micro-bench | Latest completed full run", 24, 21, "#f0f6fc"),
-        (f"{date} UTC | {run.get('backend', 'dafny')} | {run['model']} | {TOTAL} entries", 55, 15, "#c9d1d9"),
+        (f"{date} UTC | {run.get('backend', 'dafny')} | {run['model']} | {TOTAL} entries"
+         f" | Infra: {summary.get('infrastructure_failures', 0)}", 55, 15, "#c9d1d9"),
         (f"Accuracy: {percentage(summary['accuracy'])}    "
          f"Precision (decisive accuracy): {percentage(summary['answered_accuracy'])}",
          86, 15, "#79c0ff"),

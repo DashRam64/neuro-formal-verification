@@ -20,6 +20,9 @@ on:
       shard:
         type: number
         required: true
+      control_sha:
+        type: string
+        default: ""
 permissions:
   contents: read
   copilot-requests: none
@@ -90,19 +93,32 @@ safe-outputs:
               '.schema == 1 and .run.sweep_id == $sweep and .shard == $shard and
                (.run.backend // "dafny") == $backend and
                .completed == true and .errors == [] and (.rows | length) > 0' "$checkpoint"
+            infrastructure="$(jq '[.rows[] | select(.prediction == "infrastructure_failure")] | length' "$checkpoint")"
+            if [[ "$infrastructure" -gt 0 ]]; then
+              echo "::warning::Shard settled with $infrastructure infrastructure failures; the publisher will retain them and fail the sweep"
+              echo "Terminal infrastructure failures: $infrastructure" >> "$GITHUB_STEP_SUMMARY"
+            fi
 steps:
   - name: Validate frozen benchmark source pin
     env:
       NFV_RELEASE_SHA: ${{ inputs.release_sha }}
       NFV_BACKEND: ${{ inputs.backend }}
+      NFV_CONTROL_SHA: ${{ inputs.control_sha }}
     run: |
       set -euo pipefail
       [[ "$NFV_RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+      [[ -z "$NFV_CONTROL_SHA" || "$NFV_CONTROL_SHA" =~ ^[0-9a-f]{40}$ ]]
       case "$NFV_BACKEND" in dafny|lean) ;; *) echo "::error::Unsupported benchmark backend"; exit 1 ;; esac
   - uses: actions/checkout@v7.0.1
     with:
       ref: ${{ inputs.release_sha }}
       path: nfv-plugin
+      persist-credentials: false
+  - uses: actions/checkout@v7.0.1
+    if: inputs.control_sha != ''
+    with:
+      ref: ${{ inputs.control_sha }}
+      path: nfv-control
       persist-credentials: false
   - uses: actions/setup-python@v7.0.0
     with:
@@ -161,10 +177,15 @@ steps:
       NFV_BACKEND: ${{ inputs.backend }}
       SWEEP: ${{ inputs.sweep_id }}
       SHARD: ${{ inputs.shard }}
+      NFV_CONTROL_SHA: ${{ inputs.control_sha }}
     run: |
       set -euo pipefail
       payload="$RUNNER_TEMP/gh-aw/nfv-bench/payload.json"
-      python -m nfv_workflow.benchmark select --prepared "$RUNNER_TEMP/nfv-bench-prepared" \
+      selector=(-m nfv_workflow.benchmark)
+      if [[ -n "$NFV_CONTROL_SHA" ]]; then
+        selector=(nfv-control/workflow/src/nfv_workflow/benchmark_resume.py)
+      fi
+      python "${selector[@]}" select --prepared "$RUNNER_TEMP/nfv-bench-prepared" \
         --shard "$SHARD" --out "$payload" \
         --release-sha "$NFV_RELEASE_SHA" --model "$NFV_MODEL" --backend "$NFV_BACKEND" --sweep "$SWEEP"
       git init -q "$GITHUB_WORKSPACE"
@@ -225,3 +246,8 @@ the generated run statistics without model arithmetic.
 Dedicated evidence uploads have two bounded attempts; the checkpoint handoff
 can also use the identical native evidence already retained in the agent
 artifact. Neither path retries inference. Missing checkpoints remain failures.
+
+An explicitly approved checkpoint continuation uses a separate pinned,
+trusted pre-agent selector to exclude every previously completed entry.
+The installed reviewer and SDK driver still come from the original frozen
+`release_sha`; the selector does not change properties, prompts or budgets.
