@@ -884,6 +884,8 @@ def main(argv=None):
     p.add_argument("--repository", required=True)
     p.add_argument("--dataset", required=True)
     p.add_argument("--out", required=True)
+    p.add_argument("--hold-backend-until-merged", action="append", default=[], metavar="BACKEND=PR_NUMBER",
+                   help="Withhold a backend from the site and card until this repository PR is merged")
     for name in ("check-publication", "publish"):
         p = commands.add_parser(name)
         p.add_argument("--repository", required=True)
@@ -920,7 +922,8 @@ def main(argv=None):
             print(refresh_dashboard(GitHub(), args.repository))
         elif args.command == "site":
             from .leaderboard import build_site
-            build_site(GitHub(), args.repository, args.dataset, args.out)
+            build_site(GitHub(), args.repository, args.dataset, args.out,
+                       holds=args.hold_backend_until_merged)
         elif args.command == "check-publication":
             publication_target(GitHub(), args.repository, args.category)
         elif args.command == "publish":

@@ -328,10 +328,31 @@ No inference, source execution or proof execution occurs during site generation.
 """
 
 
-def build_site(api, repo, dataset, output):
+def publication_records(api, repo, records, holds):
+    held = set()
+    for hold in holds:
+        match = re.fullmatch(r"(dafny|lean)=([1-9]\d*)", hold)
+        if not match:
+            raise Abstain("Publication hold must be BACKEND=PR_NUMBER (dafny or lean)")
+        backend, number = match.groups()
+        pr = api.request(f"repos/{repo}/pulls/{number}")
+        if (not isinstance(pr, dict) or type(pr.get("number")) is not int
+                or pr["number"] != int(number) or type(pr.get("merged")) is not bool
+                or pr.get("state") not in ("open", "closed")
+                or (pr["merged"] and pr["state"] != "closed")):
+            raise Abstain("Invalid publication-hold pull request merge status")
+        if pr["merged"]:
+            sha(pr.get("merge_commit_sha"))
+        else:
+            held.add(backend)
+    return [record for record in records if bench.run_backend(record[0]["run"]) not in held]
+
+
+def build_site(api, repo, dataset, output, *, holds=()):
     repo = repository(repo)
     dataset_hash = hashlib.sha256(Path(dataset).read_bytes()).hexdigest()
     _, _, records, _, _ = bench.archived_statistics(api, repo)
+    records = publication_records(api, repo, records, holds)
     data = leaderboard_data(records, repo, dataset_hash)
     if not data["leaderboard"]:
         raise Abstain("No completed full benchmark run is archived; refusing to replace the site")

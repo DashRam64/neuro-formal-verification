@@ -10,11 +10,6 @@ on:
     branches: [dev]
   push:
     branches: [dev]
-    paths:
-      - .github/workflows/nfv-benchmark-pages.yml
-      - workflow/src/nfv_workflow/benchmark.py
-      - workflow/src/nfv_workflow/leaderboard.py
-      - paper/LEADERBOARD.md
 
 permissions:
   contents: read
@@ -37,6 +32,7 @@ jobs:
     permissions:
       contents: read
       discussions: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,7 +45,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PYTHONPATH: workflow/src
-        run: python -m nfv_workflow.benchmark site --repository "$GITHUB_REPOSITORY" --dataset paper/data/nl2post_safe.json --out _site
+        run: python -m nfv_workflow.benchmark site --repository "$GITHUB_REPOSITORY" --dataset paper/data/nl2post_safe.json --out _site --hold-backend-until-merged lean=117
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site

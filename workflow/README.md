@@ -168,3 +168,5 @@ not add them to older branches.
 For expired tokens and other common problems, see the [FAQ](FAQ.md).
 
 Maintainers: see the [maintenance, local CLI and benchmark guide](MAINTAINER.md).
+The public leaderboard and README card temporarily withhold Lean results until
+PR 117 merges; archived evidence is preserved.

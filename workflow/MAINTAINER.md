@@ -352,6 +352,12 @@ five verification repairs, ten refutation repairs across five witness candidates
 60 seconds per verifier call, 240 seconds per model call and 1,800 seconds per
 program, with assumption minimization disabled. Missing or different budgets are
 ineligible for both the table and README card; their archives remain unchanged.
+The Pages command temporarily withholds Lean from HTML, downloadable JSON and
+the README card with `--hold-backend-until-merged lean=117`. It reads this
+repository's PR merge status through the GitHub API on every build; closed but
+unmerged PRs retain the hold, and inaccessible or invalid status fails the build.
+Once PR 117 merges, the next refresh restores normally eligible Lean results.
+Archives, reports and statistics are never edited by a publication hold.
 Other backends require checker integration, not just a metadata label. See
 [scoring and integration constraints](../paper/LEADERBOARD.md). New-tool submissions
 are not currently open.
@@ -380,9 +386,9 @@ curl --fail https://microsoft.github.io/neuro-formal-verification/benchmark.svg
 
 Each benchmark workflow completion on `dev` refreshes the site, including failed
 runs with archived partial statistics. Failures before archival remain visible
-in Actions; they do not erase the last completed full result. Relevant merged
-generator/workflow changes also refresh it. Manual dispatch rebuilds from
-persistent archives and does not restart a benchmark. GitHub caching can delay
+in Actions; they do not erase the last completed full result. Every push to
+`dev`, including the hold's release PR merge, also refreshes it. Manual dispatch
+rebuilds from persistent archives and does not restart a benchmark. GitHub caching can delay
 visible updates.
 To stop future deployments, set `NFV_BENCH_PAGES_ENABLED=false`; the last deployed
 card remains available until an administrator disables the site.

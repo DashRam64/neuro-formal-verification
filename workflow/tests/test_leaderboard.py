@@ -11,7 +11,7 @@ from pathlib import Path
 import shutil
 import unittest
 import uuid
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from nfv_workflow import benchmark, leaderboard
 from nfv_workflow.github import Abstain
@@ -312,6 +312,65 @@ class LeaderboardTests(unittest.TestCase):
             self.assertEqual(benchmark.main(
                 ["site", "--repository", REPO, "--dataset", str(self.dataset), "--out", str(output)]), 1)
         self.assertIn("metrics disagree", errors.getvalue())
+        self.assertEqual((output / "index.html").read_text(), "last deployment")
+
+    def test_publication_hold_filters_all_outputs_until_actual_merge_without_changing_archives(self):
+        lean = self.record(124, day=14)
+        lean[0]["run"].update(backend="lean", evidence_protocol=benchmark.LEAN_EVIDENCE_PROTOCOL)
+        records = [self.record(), lean]
+        original = copy.deepcopy(records)
+        api = Mock()
+        output = self.directory / "site"
+        args = ["site", "--repository", REPO, "--dataset", str(self.dataset), "--out", str(output),
+                "--hold-backend-until-merged", "lean=117"]
+        with patch.object(benchmark, "GitHub", return_value=api), \
+                patch.object(benchmark, "archived_statistics", return_value=([], {}, records, set(), [])), \
+                patch.object(benchmark, "audit", side_effect=AssertionError("No inference")):
+            for state, merged in (("open", False), ("closed", False), ("closed", True)):
+                with self.subTest(state=state, merged=merged):
+                    api.request.return_value = {"number": 117, "state": state, "merged": merged,
+                                                "merge_commit_sha": RELEASE if merged else None}
+                    self.assertEqual(benchmark.main(args), 0)
+                    api.request.assert_called_with(f"repos/{REPO}/pulls/117")
+                    data = json.loads((output / "leaderboard.json").read_bytes())
+                    self.assertEqual([row["backend"] for row in data["leaderboard"]],
+                                     ["lean", "dafny"] if merged else ["dafny"])
+                    html = (output / "index.html").read_text(encoding="utf-8")
+                    self.assertEqual('<tr data-backend="lean">' in html, merged)
+                    self.assertIn('<tr data-backend="dafny">', html)
+                    card = (output / "benchmark.svg").read_text(encoding="utf-8")
+                    self.assertIn(f"| {'lean' if merged else 'dafny'} |", card)
+                    self.assertEqual(records, original)
+
+    def test_invalid_or_inaccessible_hold_status_never_replaces_existing_site(self):
+        output = self.directory / "site"
+        output.mkdir()
+        (output / "index.html").write_text("last deployment")
+        api = Mock()
+        for response in (None, {}, {"number": 118, "merged": True, "state": "closed"},
+                         {"number": 117, "merged": "true", "state": "closed"},
+                         {"number": 117, "merged": True, "state": "open"},
+                         {"number": 117, "merged": True, "state": "closed",
+                          "merge_commit_sha": None}):
+            with self.subTest(response=response), \
+                    patch.object(benchmark, "archived_statistics",
+                                 return_value=([], {}, [self.record()], set(), [])):
+                api.request.return_value = response
+                with self.assertRaises(Abstain):
+                    leaderboard.build_site(api, REPO, self.dataset, output, holds=["lean=117"])
+                self.assertEqual((output / "index.html").read_text(), "last deployment")
+        for hold in ("lean=0", "lean=117/x", "cbmc=117", "lean", "lean=01"):
+            with self.subTest(hold=hold), self.assertRaisesRegex(Abstain, "Publication hold"):
+                leaderboard.publication_records(api, REPO, [], [hold])
+        api.request.side_effect = Abstain("GitHub API HTTP 403")
+        with patch.object(benchmark, "GitHub", return_value=api), \
+                patch.object(benchmark, "archived_statistics",
+                             return_value=([], {}, [self.record()], set(), [])), \
+                redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(benchmark.main(
+                ["site", "--repository", REPO, "--dataset", str(self.dataset), "--out", str(output),
+                 "--hold-backend-until-merged", "lean=117"]), 1)
+        self.assertIn("GitHub API HTTP 403", errors.getvalue())
         self.assertEqual((output / "index.html").read_text(), "last deployment")
 
     def test_production_site_uses_native_archive_without_local_development_bundles(self):
