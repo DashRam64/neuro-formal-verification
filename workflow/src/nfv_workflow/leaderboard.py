@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 import hashlib
 from html import escape
 import json
@@ -18,6 +19,7 @@ from .github import Abstain, repository, sha
 
 
 MODELS = ("gpt-5.6-sol", "gpt-6.2-sol", "claude-opus-5.5")
+REVIEW_BUDGETS = asdict(bench.Limits(minimize_assumptions=False))
 
 
 def f1_score(summary):
@@ -95,9 +97,8 @@ def validate_record(summary, url, repo, dataset_hash):
 
 
 def eligible_budgets(run):
-    return run.get("backend") != "lean" or all(
-        run["limits"].get(field) == value
-        for field, value in (("proof_rounds_verif", 5), ("proof_rounds", 10), ("num_refut", 5)))
+    return all(type(run["limits"].get(field)) is type(value) and run["limits"][field] == value
+               for field, value in REVIEW_BUDGETS.items())
 
 
 def leaderboard_data(records, repo, dataset_hash):
@@ -142,7 +143,9 @@ def leaderboard_data(records, repo, dataset_hash):
     return {"schema": 1, "repository": repo, "dataset_sha256": dataset_hash, "models": list(MODELS),
             "track": "native-pr-review-model-conditional",
             "backends": list(bench.BACKENDS),
-            "selection": "Best historical completed full run per tool, backend and model, selected by F1.",
+            "review_budgets": REVIEW_BUDGETS,
+            "selection": "Best historical completed full PR-reviewer run per tool, backend and model "
+                         "with matching repair and time budgets, selected by F1.",
             "ranking": "F1 (recall = agreement; precision = decisive accuracy), then coverage, then recency.",
             "cost_conversion": {"ai_credits_per_usd": 100},
             "leaderboard": [public(record) for record in ranked]}
@@ -286,7 +289,8 @@ Rankings use F1, then coverage and recency. All entries use the full benchmark.<
 {table(data["leaderboard"]) if data["leaderboard"] else "<p>No eligible full runs yet.</p>"}</section>
 <p class="note"><strong>Model-conditional results.</strong> NFV proofs and NFV refutations are not
 proofs of source correctness or confirmed source bugs. Entries use the PR-reviewer pipeline;
-different commits and budgets are not controlled backend comparisons. Expand Details for provenance.</p>
+matching budgets do not establish equivalent source modeling across commits or backends.
+Expand Details for provenance.</p>
 <details id="metrics" class="methodology"><summary>About the benchmark &amp; scoring</summary>
 <p>206 Python programs, their docstrings and complete supplied postconditions.
 Inherited correct/incorrect labels are not independently proved ground truth.
@@ -308,8 +312,11 @@ missing accounting is unavailable, not zero.</p>
 {link(home + "/blob/dev/paper/DATA_PROVENANCE.md", "attribution")}.</p>
 <p>Best historical scores may come from older NFV versions. Pilots, incomplete runs and independent
 verification/refutation sweeps are excluded. Only native Dafny/Lean PR-reviewer results are ranked;
-core-runner experiments are not imported. Lean entries require five verification repairs,
-ten refutation repairs and five witness candidates; earlier-budget runs remain archived but unranked.
+core-runner experiments are not imported. Both backends require the same recorded budgets:
+six syntax repairs, five verification repairs, ten refutation repairs across five witness candidates,
+60 seconds per verifier call, 240 seconds per model call and 1,800 seconds per program,
+with assumption minimization disabled. Missing or different budgets are ineligible;
+all archived evidence is preserved.
 New-tool submissions are not currently open.</p></details>
 </main>
 <footer><p>Generated deterministically from validated, Actions-owned benchmark archives.

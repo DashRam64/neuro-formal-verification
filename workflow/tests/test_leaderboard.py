@@ -57,7 +57,10 @@ class LeaderboardTests(unittest.TestCase):
         summary = {
             "schema": 1,
             "run": {"repository": REPO, "run_id": str(run_id), "sweep_id": f"{run_id}-{attempt}",
-                    "release_sha": RELEASE, "model": model, "limits": {"proof_rounds": 10},
+                    "release_sha": RELEASE, "model": model,
+                    "limits": {"syntax_rounds": 6, "proof_rounds": 10, "proof_rounds_verif": 5,
+                               "num_refut": 5, "verifier_timeout": 60, "model_timeout": 240,
+                               "entry_seconds": 1800, "minimize_assumptions": False},
                     "dataset_sha256": self.dataset_hash, "total": total, "started_at": stamp,
                     "shards": 26 if total == 206 else 1, "billing": "personal-pat"},
             "publication_run_created_at": stamp, "finished_at": stamp,
@@ -108,7 +111,7 @@ class LeaderboardTests(unittest.TestCase):
             self.assertEqual(len(data["leaderboard"]), 1)
             self.assertEqual(data["leaderboard"][0]["run"]["sweep_id"], "124-2")
 
-    def test_native_lean_and_legacy_dafny_keep_separate_model_configurations(self):
+    def test_matched_budget_native_backends_keep_separate_model_configurations(self):
         dafny, dafny_url = self.record()
         lean, lean_url = self.record(124, day=14)
         lean["run"].update(backend="lean", evidence_protocol=benchmark.LEAN_EVIDENCE_PROTOCOL)
@@ -122,7 +125,7 @@ class LeaderboardTests(unittest.TestCase):
         self.assertIn('data-backend="lean"', html)
         self.assertIn("PR reviewer", html)
 
-    def test_old_budget_lean_is_hidden_until_expanded_budget_results_arrive(self):
+    def test_old_budget_run_is_ineligible_and_does_not_change_archived_evidence(self):
         dafny = self.record()
         old_lean, url = self.record(124, correct=95)
         old_lean["run"].update(backend="lean", evidence_protocol=benchmark.LEAN_EVIDENCE_PROTOCOL)
@@ -142,6 +145,23 @@ class LeaderboardTests(unittest.TestCase):
         self.assertEqual(card.call_args.args[0], [dafny])
         html = (self.directory / "site/index.html").read_text(encoding="utf-8")
         self.assertNotIn('<tr data-backend="lean">', html)
+
+    def test_every_recorded_budget_must_match_for_both_backends(self):
+        for backend in ("dafny", "lean"):
+            for field in ("syntax_rounds", "proof_rounds", "proof_rounds_verif", "num_refut",
+                          "verifier_timeout", "model_timeout", "entry_seconds", "minimize_assumptions"):
+                for missing in (True, False):
+                    with self.subTest(backend=backend, field=field, missing=missing):
+                        summary, url = self.record()
+                        summary["run"].update(backend=backend)
+                        if backend == "lean":
+                            summary["run"]["evidence_protocol"] = benchmark.LEAN_EVIDENCE_PROTOCOL
+                        limits = summary["run"]["limits"]
+                        if missing:
+                            limits.pop(field)
+                        else:
+                            limits[field] = True if field == "minimize_assumptions" else limits[field] + 1
+                        self.assertEqual(self.data([(summary, url)])["leaderboard"], [])
 
     def test_bad_counts_metrics_links_dataset_and_unsupported_backends_fail_closed(self):
         original, url = self.record()
@@ -236,7 +256,7 @@ class LeaderboardTests(unittest.TestCase):
 
     def test_html_escapes_all_metadata_and_disables_submission_links(self):
         summary, url = self.record()
-        summary["run"]["limits"] = {"<script>": "</pre><script>alert('budget')</script>"}
+        summary["run"]["limits"]["<script>"] = "</pre><script>alert('budget')</script>"
         partial = self.record(124, completed=False)
         data = self.data([(summary, url), partial])
         data["leaderboard"][0]["run"]["model"] = '<script>alert("model")</script>'

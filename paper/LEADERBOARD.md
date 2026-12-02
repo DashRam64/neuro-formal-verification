@@ -20,7 +20,12 @@ Results concern translated models under stated assumptions, not confirmed source
 bugs or proofs of source correctness. Source mappings are provenance, not proof
 of semantic equivalence.
 
-Only completed 206-entry runs enter the ranking. Each tool/backend/model uses
+Only completed 206-entry native PR-reviewer runs with matching recorded budgets
+enter the ranking, for either backend: six syntax repairs, five verification
+repairs, ten refutation repairs across five witness candidates, 60 seconds per
+verifier call, 240 seconds per model call and 1,800 seconds per program, with
+assumption minimization disabled. Missing or different budgets are ineligible,
+not inferred from current defaults. Each tool/backend/model uses
 its **best historical completed full run**, selected by F1, then coverage and
 recency (with newer successful attempts breaking otherwise identical ties).
 Scores are never aggregated across runs or attempts. Partial runs, failed
@@ -40,8 +45,8 @@ F1 is their harmonic mean: `2 * precision * recall / (precision + recall)`.
 F1 is zero when no results agree or none are decisive; precision is N/A when
 none are decisive. These are benchmark-specific definitions, not per-class
 precision/recall. Inherited labels are not independently proved
-ground truth; disagreements need investigation. Different NFV commits, models
-and budgets are disclosed, not controlled comparisons. Wall time includes worker
+ground truth; disagreements need investigation. Matching budgets do not establish
+equivalent source modeling across NFV commits or backends. Wall time includes worker
 queueing. Estimated USD costs convert recorded credits at **100 AIC = $1**;
 they are not an invoice, and missing costs are unavailable, not zero.
 Download `leaderboard.json` for the same selected records, derived metrics,
