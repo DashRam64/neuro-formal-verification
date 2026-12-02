@@ -291,9 +291,9 @@ Dashboard and site tables expose the backend separately from the inference model
 legacy records without a backend field are Dafny. An Actions publisher can append
 a refreshed snapshot from existing archives with
 `python -m nfv_workflow.benchmark dashboard --repository OWNER/REPO`.
-This does not rerun inference or modify historical comments. Only native reviewer
-evidence enters the Dafny/Lean leaderboard; separate core-runner Lean experiments
-use a different protocol and are not imported.
+This does not rerun inference or modify historical comments. Native reviewer
+evidence enters as `NFV`; eligible retained core-runner Lean experiments enter
+separately as `NFV-CORE`, with their different pipeline and budgets disclosed.
 Pilots, partial/failed scored sweeps and historical backfills cannot displace
 newer completed full runs. Failures before preparation remain in Actions.
 
@@ -325,20 +325,31 @@ reruns that shard; there is no automatic best-of search.
 The root README links a deterministic SVG to the dashboard and the
 [leaderboard](https://microsoft.github.io/neuro-formal-verification/). The separate
 `nfv-benchmark-pages.yml` workflow reads the same validated, Actions-owned monthly
-archives and uses the dashboard's latest completed full 206-entry run selection.
+archives. The README card uses the dashboard's latest completed full 206-entry
+run selection; the leaderboard selects best historical completed full results.
 It publishes `index.html`, `leaderboard.json` and the existing `benchmark.svg`
-in one Pages artifact. Each tool/backend/model's latest completed full run enters
-the ranking, not its best historical run. History includes pilots and partial
-failures, but neither can downgrade completed full results.
+in one Pages artifact. Each tool/backend/model's highest-F1 completed full run
+or successful attempt enters the ranking, with coverage then recency breaking ties.
+Its date, NFV commit and budgets remain visible. The page and downloadable data have
+no run-history listing; older runs remain in Actions and Discussion archives.
+Pilots and partial failures cannot downgrade completed full results.
 The table ranks by F1 using agreement as recall and decisive accuracy as
 precision. Raw verdict counts stay in the downloadable data; estimated USD
-cost uses 100 AIC per dollar. Older runs are collapsed by default.
+cost uses 100 AIC per dollar. Only one selected result per configuration is listed.
 Missing or invalid archived statistics fail the build without deploying.
 It makes no inference calls, needs no PAT, edits no Discussions and pushes no
 repository changes. Archive statistics survive evidence-artifact expiry.
 The native Dafny/Lean PR-review track is model-conditional, not a certificate of
 whole-source equivalence or original-domain coverage. Lean records identify the
 native reviewer evidence protocol; relabeling core-runner experiments is invalid.
+Pages also reads `benchmarks/lean/leaderboard.json` for explicitly registered,
+complete ordered core Lean runs, labeled `NFV-CORE`. The index pins manifest
+hashes, immutable evidence links and recorded Actions job times. The importer
+recomputes scores/usage and validates saved proof/model bindings and kernel logs,
+without running inference or replaying proofs. Register retained evidence only
+after review, with the full dataset and file hashes intact; independent sweeps
+cannot be combined into a row. Core results lack the reviewer's separate
+input-domain/witness checks and use different budgets.
 Other backends require checker integration, not just a metadata label. See
 [scoring and integration constraints](../paper/LEADERBOARD.md). New-tool submissions
 are not currently open.

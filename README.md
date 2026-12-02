@@ -7,7 +7,7 @@ Licensed under the MIT License. -->
 
 Read the blog: [Neuro-Formal Code Review: Can Proofs Help Enforce Intent at Scale?](https://risemsr.github.io/blog/2026-11-18-neuro-formal-code-review/).
 
-### 🏆 [nfv-micro-bench Leaderboard](https://microsoft.github.io/neuro-formal-verification/)
+### 🏆 [NFV-microbench LEADERBOARD](https://microsoft.github.io/neuro-formal-verification/)
 
 Neuro-Formal Verification (NFV) is a set of techniques to answer questions about code with high
 empirical accuracy and proof-based verdicts (verification as well as refutation)

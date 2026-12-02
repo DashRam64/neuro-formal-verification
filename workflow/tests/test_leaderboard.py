@@ -4,6 +4,7 @@
 import copy
 from contextlib import redirect_stderr
 import hashlib
+import gzip
 from html.parser import HTMLParser
 import io
 import json
@@ -13,7 +14,7 @@ import unittest
 import uuid
 from unittest.mock import patch
 
-from nfv_workflow import benchmark, leaderboard
+from nfv_workflow import benchmark, leaderboard, retained_lean
 from nfv_workflow.github import Abstain
 from test_benchmark import PublicationAPI, RELEASE, REPO, ROOT
 
@@ -73,7 +74,7 @@ class LeaderboardTests(unittest.TestCase):
     def data(self, records):
         return leaderboard.leaderboard_data(records, REPO, self.dataset_hash)
 
-    def test_latest_per_model_not_best_of_and_historical_models_remain_in_history(self):
+    def test_best_f1_per_configuration_only_without_history(self):
         records = [self.record(correct=90),
                    self.record(124, day=14, correct=70),
                    self.record(125, "gpt-6.2-sol", day=14, correct=75),
@@ -81,13 +82,14 @@ class LeaderboardTests(unittest.TestCase):
                    self.record(127, "gpt-6.1-sol", day=14, correct=95)]
         records[1][0]["run"]["release_sha"] = "b" * 40
         data = self.data(records)
-        self.assertEqual([row["run"]["run_id"] for row in data["leaderboard"]], ["126", "125", "124"])
-        self.assertEqual(len(data["history"]), 5)
-        self.assertEqual(data["leaderboard"][-1]["run"]["release_sha"], "b" * 40)
+        self.assertEqual([row["run"]["run_id"] for row in data["leaderboard"]], ["123", "126", "125"])
+        self.assertNotIn("history", data)
+        self.assertEqual(len(data["leaderboard"]), 3)
+        self.assertEqual(data["leaderboard"][0]["run"]["release_sha"], RELEASE)
         self.assertEqual(data["leaderboard"][0]["backend"], "dafny")
-        self.assertEqual(data["leaderboard"][0]["labels"], {"verified": 90, "refuted": 80, "abstain": 36})
+        self.assertEqual(data["leaderboard"][0]["labels"], {"verified": 100, "refuted": 80, "abstain": 26})
 
-    def test_partial_pilots_old_attempts_and_failed_retries_cannot_displace_success(self):
+    def test_best_successful_attempt_wins_without_pilots_or_failed_retries(self):
         success = self.record(attempt=2)
         partial = self.record(124, day=14, completed=False)
         pilot = self.record(125, day=15, total=5)
@@ -95,10 +97,17 @@ class LeaderboardTests(unittest.TestCase):
         retry = self.record(attempt=3, completed=False)
         older = self.record(attempt=1, correct=90)
         data = self.data([success, partial, pilot, legacy_pilot, retry, older])
-        self.assertEqual(data["latest"]["run"]["sweep_id"], "123-2")
-        self.assertEqual(data["leaderboard"][0]["run"]["sweep_id"], "123-2")
-        self.assertEqual(len(data["history"]), 4)
-        self.assertFalse(data["history"][2]["completed"])
+        self.assertEqual(data["leaderboard"][0]["run"]["sweep_id"], "123-1")
+        self.assertEqual(len(data["leaderboard"]), 1)
+        self.assertNotIn("history", data)
+
+    def test_equal_best_scores_prefer_newer_run_then_newer_successful_attempt(self):
+        records = [self.record(), self.record(124, day=14),
+                   self.record(124, day=14, attempt=2)]
+        for ordered in (records, list(reversed(records))):
+            data = self.data(ordered)
+            self.assertEqual(len(data["leaderboard"]), 1)
+            self.assertEqual(data["leaderboard"][0]["run"]["sweep_id"], "124-2")
 
     def test_native_lean_and_legacy_dafny_keep_separate_model_configurations(self):
         dafny, dafny_url = self.record()
@@ -107,11 +116,11 @@ class LeaderboardTests(unittest.TestCase):
         data = self.data([(dafny, dafny_url), (lean, lean_url)])
         self.assertEqual(len(data["leaderboard"]), 2)
         self.assertEqual({row["backend"] for row in data["leaderboard"]}, {"dafny", "lean"})
-        self.assertEqual(data["latest"]["backend"], "lean")
+        self.assertNotIn("history", data)
         self.assertEqual(data["backends"], ["dafny", "lean"])
         html = leaderboard.render_site(data)
-        self.assertIn("<td>NFV / gpt-5.6-sol</td><td>lean</td>", html)
-        self.assertIn("native Dafny/Lean PR-review evidence", html)
+        self.assertIn('data-backend="lean"', html)
+        self.assertIn("PR reviewer", html)
 
     def test_bad_counts_metrics_links_dataset_and_unsupported_backends_fail_closed(self):
         original, url = self.record()
@@ -177,7 +186,7 @@ class LeaderboardTests(unittest.TestCase):
             decisive=206, matched=0, accuracy=0, coverage=1, answered_accuracy=0)
         self.assertEqual(self.data([(first, url)])["leaderboard"][0]["f1"], 0)
 
-    def test_cost_conversion_counts_hidden_and_history_collapsed(self):
+    def test_cost_conversion_counts_hidden_and_history_absent(self):
         summary, url = self.record()
         summary["ai_credits"] = {"total": 3986.68552}
         data = self.data([(summary, url)])
@@ -185,11 +194,17 @@ class LeaderboardTests(unittest.TestCase):
         html = leaderboard.render_site(data)
         self.assertIn("<td>$39.87</td>", html)
         self.assertIn('<th scope="col">Backend</th>', html)
-        self.assertIn("<td>NFV / gpt-5.6-sol</td><td>dafny</td>", html)
+        self.assertIn("<strong>gpt-5.6-sol</strong>", html)
+        self.assertIn('data-backend="dafny"', html)
+        self.assertIn('id="filter-lean"', html)
         self.assertIn("100 AIC = $1", html)
+        self.assertIn('<th scope="col">Recall<br>(agreement)</th>', html)
+        self.assertIn('<th scope="col">Precision<br>(decisive accuracy)</th>', html)
         for label in ("Verified", "Refuted", "Abstain", "AI credits"):
             self.assertNotIn(f'<th scope="col">{label}</th>', html)
-        self.assertIn('<section id="history"><details><summary>', html)
+        self.assertNotIn('id="history"', html)
+        self.assertNotIn('href="#history"', html)
+        self.assertNotIn("Run history", html)
         self.assertNotIn('<section id="submit">', html)
         self.assertNotIn('<a href="#submit">', html)
         self.assertNotIn("<details open", html)
@@ -200,18 +215,18 @@ class LeaderboardTests(unittest.TestCase):
 
     def test_html_escapes_all_metadata_and_disables_submission_links(self):
         summary, url = self.record()
-        summary["run"]["model"] = '<script>alert("model")</script>'
         summary["run"]["limits"] = {"<script>": "</pre><script>alert('budget')</script>"}
         partial = self.record(124, completed=False)
         data = self.data([(summary, url), partial])
+        data["leaderboard"][0]["run"]["model"] = '<script>alert("model")</script>'
         html = leaderboard.render_site(data)
         page = Page()
         page.feed(html)
         self.assertNotIn("script", page.tags)
         self.assertIn("default-src 'none'", html)
         self.assertIn("&lt;script&gt;", html)
-        for text in ("New-tool submissions are not currently open", "source-correctness",
-                     "original-domain coverage", "artifacts expire", "not best-of"):
+        for text in ("New-tool submissions are not currently open", "source correctness",
+                     "original-domain coverage", "artifacts expire", "Best historical"):
             self.assertIn(text, html)
         self.assertNotIn("Submit a new tool", html)
         self.assertNotIn("#submit", page.links)
@@ -257,6 +272,120 @@ class LeaderboardTests(unittest.TestCase):
                 ["site", "--repository", REPO, "--dataset", str(self.dataset), "--out", str(output)]), 1)
         self.assertIn("metrics disagree", errors.getvalue())
         self.assertEqual((output / "index.html").read_text(), "last deployment")
+
+    def test_native_lean_and_retained_core_do_not_replace_each_other(self):
+        repo = "microsoft/neuro-formal-verification"
+        summary, _ = self.record()
+        summary["run"].update(repository=repo, backend="lean",
+                              evidence_protocol=benchmark.LEAN_EVIDENCE_PROTOCOL)
+        url = f"https://github.com/{repo}/discussions/1#discussioncomment-123"
+        records = [(summary, url)]
+        with patch.object(benchmark, "archived_statistics", return_value=([], {}, records, set(), [])), \
+                patch.object(benchmark, "write_card"):
+            leaderboard.build_site(None, repo, self.dataset, self.directory / "site")
+        data = json.loads((self.directory / "site/leaderboard.json").read_bytes())
+        self.assertEqual(len(data["leaderboard"]), 3)
+        self.assertEqual({row["tool"] for row in data["leaderboard"]}, {"nfv", "nfv-core"})
+        self.assertEqual(sum(row["run"]["model"] == "gpt-5.6-sol"
+                             for row in data["leaderboard"]), 2)
+
+
+class RetainedLeanTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(__file__).parent / ".general-scratch" / uuid.uuid4().hex
+        self.directory.mkdir(parents=True)
+        self.dataset = ROOT / "paper/data/nl2post_safe.json"
+        self.index = ROOT / "benchmarks/lean/leaderboard.json"
+        self.repo = "microsoft/neuro-formal-verification"
+
+    def tearDown(self):
+        shutil.rmtree(self.directory)
+
+    def fixture(self):
+        index = json.loads(self.index.read_bytes())
+        index["runs"] = index["runs"][:1]
+        run_id = index["runs"][0]["run_id"]
+        directory = self.directory / "runs" / run_id
+        shutil.copytree(self.index.parent / "runs" / run_id, directory, dirs_exist_ok=True)
+        path = self.directory / "leaderboard.json"
+        path.write_text(json.dumps(index), encoding="utf-8")
+        return path, directory
+
+    def repin(self, index_path, directory, name, content):
+        (directory / name).write_bytes(content)
+        manifest = json.loads((directory / "manifest.json").read_bytes())
+        binding = manifest["files"][name]
+        binding["sha256"] = hashlib.sha256(content).hexdigest()
+        if name.endswith(".gz"):
+            binding["uncompressed_sha256"] = hashlib.sha256(gzip.decompress(content)).hexdigest()
+        raw = json.dumps(manifest).encode()
+        (directory / "manifest.json").write_bytes(raw)
+        index = json.loads(index_path.read_bytes())
+        index["runs"][0]["manifest_sha256"] = hashlib.sha256(raw).hexdigest()
+        index_path.write_text(json.dumps(index), encoding="utf-8")
+
+    def test_retained_ordered_runs_recompute_scores_and_keep_pipeline_distinct(self):
+        rows = retained_lean.load_runs(self.index, self.dataset, self.repo)
+        self.assertEqual([row["matched"] for row in rows], [168, 143])
+        self.assertEqual([row["decisive"] for row in rows], [186, 159])
+        self.assertEqual([row["elapsed_seconds"] for row in rows], [8018, 10891])
+        self.assertAlmostEqual(rows[0]["f1"], 2 * 168 / (206 + 186))
+        self.assertAlmostEqual(rows[0]["estimated_cost_usd"], 160.1206424)
+        self.assertAlmostEqual(rows[1]["estimated_cost_usd"], 130.720996)
+        for row in rows:
+            self.assertEqual(row["tool"], "nfv-core")
+            self.assertEqual(row["pipeline"], "core-ordered")
+            self.assertIn("not a fresh proof replay", row["evidence_validation"])
+            self.assertNotIn("/tree/dev/", row["statistics_url"])
+        with patch.object(benchmark, "archived_statistics", return_value=([], {}, [], set(), [])), \
+                patch.object(benchmark, "write_card") as card, \
+                patch.object(benchmark, "audit", side_effect=AssertionError("No inference")):
+            leaderboard.build_site(None, self.repo, self.dataset, self.directory / "site")
+        data = json.loads((self.directory / "site/leaderboard.json").read_bytes())
+        self.assertEqual(len(data["leaderboard"]), 2)
+        card.assert_called_once()
+        html = (self.directory / "site/index.html").read_text(encoding="utf-8")
+        self.assertIn("Core runner", html)
+        self.assertIn("not newly replayed proofs", html)
+
+    def test_modified_files_or_missing_registered_runs_fail_closed(self):
+        path, directory = self.fixture()
+        config = directory / "config.json"
+        config.write_bytes(config.read_bytes() + b"\n")
+        with self.assertRaisesRegex(Abstain, "checksum mismatch"):
+            retained_lean.load_runs(path, self.dataset, self.repo)
+        config.unlink()
+        with self.assertRaises(FileNotFoundError):
+            retained_lean.load_runs(path, self.dataset, self.repo)
+
+    def test_rebound_manifest_cannot_admit_independent_sweep_or_changed_proofs(self):
+        path, directory = self.fixture()
+        original = gzip.decompress((directory / "results.jsonl.gz").read_bytes())
+        mutations = [
+            lambda record: record.update(freeze_hash="0" * 64),
+            lambda record: record.update(final_lean=record["final_lean"].replace(
+                "theorem nfv_proof : nfv_goal", "theorem nfv_proof : True")),
+            lambda record: record["attempt_log"][-1]["verification"]["transcript"][-1]["verifier"].update(
+                outcome="error"),
+            lambda record: record["attempt_log"][-1]["verification"]["transcript"][-1]["verifier"].update(
+                axioms=["sorryAx"]),
+            lambda record: record.update(prediction="abstain"),
+            lambda record: record.update(entry_id="missing-entry"),
+        ]
+        for mutate in mutations:
+            with self.subTest(mutation=mutate):
+                records = [json.loads(line) for line in original.splitlines()]
+                record = next(record for record in records if record["prediction"] == "correct")
+                mutate(record)
+                raw = b"\n".join(json.dumps(record).encode() for record in records)
+                self.repin(path, directory, "results.jsonl.gz", gzip.compress(raw))
+                with self.assertRaises(Abstain):
+                    retained_lean.load_runs(path, self.dataset, self.repo)
+        config = json.loads((directory / "config.json").read_bytes())
+        config["phase"] = "refute"
+        self.repin(path, directory, "config.json", json.dumps(config).encode())
+        with self.assertRaisesRegex(Abstain, "complete ordered run"):
+            retained_lean.load_runs(path, self.dataset, self.repo)
 
 
 if __name__ == "__main__":

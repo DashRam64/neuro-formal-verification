@@ -11,19 +11,27 @@ failed runs with archived partial statistics. Publication does not run inference
 
 ## Results and ranking
 
-The current prototype implementation lists the **native Dafny/Lean PR-review,
-model-conditional track**. `verified` means an accepted NFV proof of the complete
-supplied property, `refuted` an accepted witnessed NFV refutation, and `abstain`
-neither. Internal `correct`/`incorrect` prediction identifiers are preserved.
+The current prototype implementation lists **model-conditional** results from
+the native Dafny/Lean PR reviewer (`NFV`) and retained ordered Lean core runs
+(`NFV-CORE`). Backend filters preserve global ranks; expandable evidence details
+disclose the pipeline, commit, date and budgets. `verified` means an NFV proof of
+the complete supplied model property, `refuted` an NFV refutation of that property,
+and `abstain` neither. Internal `correct`/`incorrect` prediction identifiers are preserved.
 Results concern translated models under stated assumptions, not confirmed source
 bugs or proofs of source correctness. Source mappings are provenance, not proof
 of semantic equivalence.
 
 Only completed 206-entry runs enter the ranking. Each tool/backend/model uses
-its **latest completed full run**, not its best run or an aggregation across
-attempts. A newer partial run, failed retry or pilot cannot displace that result.
-Collapsed run history retains those runs and each selected attempt's publication
-link. Raw verdict counts remain available in the downloadable data and linked
+its **best historical completed full run**, selected by F1, then coverage and
+recency (with newer successful attempts breaking otherwise identical ties).
+Scores are never aggregated across runs or attempts. Partial runs, failed
+attempts and pilots cannot displace that result. The selected date, NFV commit
+and budgets remain visible; best historical scores do not measure only the
+latest implementation.
+The page and downloadable data retain only one selected result per
+tool/backend/model configuration, with no run-history listing. Older runs,
+pilots and failures remain in Actions and the persistent Discussion archives.
+Raw verdict counts remain available in the downloadable data and linked
 statistics rather than the leaderboard table.
 
 Ranking uses **F1**, then decisive coverage and recency. For this benchmark,
@@ -55,9 +63,18 @@ than one; see [maintainer operations](../workflow/MAINTAINER.md#nightly-nfv-micr
 
 **New-tool submissions are not currently open.** There is no tool-proposal issue
 form or public submission entry point. External-tool ingestion is not implemented.
-Current rankings accept only NFV's native Dafny/Lean PR-review evidence pipeline.
-Lean proofs use kernel/axiom checks and separate input-domain or concrete-witness
-evidence; core-runner experiments do not use this protocol and are not imported.
+Native reviewer rankings accept only NFV's Dafny/Lean PR-review evidence pipeline.
+Native Lean proofs use kernel/axiom checks and separate input-domain or
+concrete-witness evidence. Retained core Lean runs use a different protocol and
+are explicitly labeled `NFV-CORE`, never relabeled as native reviewer results.
+Only complete ordered verification-then-refutation runs on the same frozen model
+are eligible, not combinations of independent verification/refutation sweeps.
+Their extended budgets differ from the nightly reviewer budgets.
+The importer checks pinned manifests, file hashes, full dataset membership,
+frozen-model/proof bindings, saved kernel acceptance/axiom logs and recomputed
+metrics and usage. It does **not** freshly replay Lean proofs or provide the
+reviewer's separate input-domain/witness checks. These are historical
+recorded-evidence results, not a budget-matched backend comparison.
 Other backends need explicit admission/checker support; a new
 backend string alone cannot enter the ranking. The site rejects unsupported
 tool/backend records.
@@ -132,7 +149,10 @@ explicit authorization.
 
 Archived aggregate statistics persist in Discussions and are revalidated before
 site generation. Native Actions evidence currently expires after seven days;
-statistics artifacts expire after 30 days. Links to expired artifacts are not
+statistics artifacts expire after 30 days. Retained core Lean evidence is
+versioned under `benchmarks/lean/runs/`, indexed by
+`benchmarks/lean/leaderboard.json`, with immutable repository links.
+Links to expired artifacts are not
 claims of fresh proof replay. Download artifacts before expiry. Future external
 integrations require durable evidence hosting; aggregate historical statistics alone
 do not establish compliance with a new checker or stricter track.
