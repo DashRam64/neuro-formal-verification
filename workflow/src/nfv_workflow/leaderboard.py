@@ -20,6 +20,10 @@ from .github import Abstain, repository, sha
 
 MODELS = ("gpt-5.6-sol", "gpt-6.2-sol", "claude-opus-5.5")
 REVIEW_BUDGETS = asdict(bench.Limits(minimize_assumptions=False))
+EXTENDED_OPUS_BUDGETS = {
+    **REVIEW_BUDGETS, "syntax_rounds": 12, "proof_rounds_verif": 12, "proof_rounds": 12,
+    "num_refut": 1, "verifier_timeout": 120, "model_timeout": 1200, "entry_seconds": 9000,
+}
 
 
 def f1_score(summary):
@@ -103,9 +107,9 @@ def validate_record(summary, url, repo, dataset_hash):
         raise Abstain("Leaderboard resource limits are missing")
 
 
-def eligible_budgets(run):
+def eligible_budgets(run, budgets=REVIEW_BUDGETS):
     return all(type(run["limits"].get(field)) is type(value) and run["limits"][field] == value
-               for field, value in REVIEW_BUDGETS.items())
+               for field, value in budgets.items())
 
 
 def leaderboard_data(records, repo, dataset_hash):
@@ -119,15 +123,18 @@ def leaderboard_data(records, repo, dataset_hash):
     full.sort(key=lambda item: (-f1_score(item[0]), -item[0]["coverage"],
                                -bench.utc_date(item[0]["publication_run_created_at"]).timestamp(),
                                -int(item[0]["run"]["run_id"]), -bench.publication_attempt(item[0])))
-    configurations = {}
+    configurations, extended = {}, {}
     for record in full:
         run = record[0]["run"]
         if run["model"] not in MODELS:
             continue
-        if not eligible_budgets(run):
-            continue
         key = (run.get("tool", "nfv"), run.get("backend", "dafny"),
                run["model"], run["dataset_sha256"])
+        if (run["model"] == "claude-opus-5.5" and bench.run_backend(run) == "lean"
+                and eligible_budgets(run, EXTENDED_OPUS_BUDGETS)):
+            extended.setdefault(key, record)
+        if not eligible_budgets(run):
+            continue
         configurations.setdefault(key, record)
     ranked = list(configurations.values())
 
@@ -153,6 +160,8 @@ def leaderboard_data(records, repo, dataset_hash):
             "track": "native-pr-review-model-conditional",
             "backends": list(bench.BACKENDS),
             "review_budgets": REVIEW_BUDGETS,
+            "extended_opus_budgets": EXTENDED_OPUS_BUDGETS,
+            "extended_opus_lean": [public(record) for record in extended.values()],
             "selection": "Best historical completed full PR-reviewer run per tool, backend and model "
                          "with matching repair and time budgets, selected by F1.",
             "ranking": "F1 (recall = agreement; precision = decisive accuracy), then coverage, then recency.",
@@ -201,6 +210,21 @@ def render_site(data):
                 + "".join('<th scope="col">' + escape(header).replace("\n", "<br>") + "</th>"
                           for header in headers)
                 + "</tr></thead><tbody>" + "".join(body) + "</tbody></table></div>")
+
+    extended = data.get("extended_opus_lean", [])
+    extended_board = ""
+    if extended:
+        extended_board = (
+            '<section id="extended-opus" class="board"><div class="board-head">'
+            '<h2>Opus / Lean &mdash; extended budget</h2>'
+            '<span class="pill">Outside the default budget</span></div>'
+            '<p class="board-description">Separate higher-budget result; not ranked against the '
+            'default-budget results below. Twelve draft repairs, twelve verification repairs, '
+            'twelve refutation repairs for one witness; 120-second verifier calls, '
+            '1,200-second model calls and 9,000 seconds per entry. '
+            'Native PR-reviewer evidence, not an imported core-runner experiment.</p>'
+            + table(extended) + '</section><p class="note">The larger allowance is not a monetary '
+            'cap. Expand Details for recorded limits and provenance.</p>')
 
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -288,7 +312,8 @@ Python programs. Natural-language intent. Machine-checked model proofs.</p>
 <div class="facts"><span><strong>206</strong> Python programs</span>
 <span><strong>Dafny + Lean</strong> proof backends</span>
 <span><strong>Nightly</strong> refresh</span></div></header>
-<section id="leaderboard" class="board"><div class="board-head"><h2>Leaderboard</h2>
+{extended_board}
+<section id="leaderboard" class="board"><div class="board-head"><h2>Matched-budget leaderboard</h2>
 <span class="pill">Best historical &middot; F1</span></div>
 <p class="board-description">{escape(data["selection"])} One result per configuration.
 Rankings use F1, then coverage and recency. All entries use the full benchmark.</p>
@@ -322,7 +347,9 @@ missing accounting is unavailable, not zero.</p>
 {link(home + "/blob/dev/paper/DATA_PROVENANCE.md", "attribution")}.</p>
 <p>Best historical scores may come from older NFV versions. Pilots, incomplete runs and independent
 verification/refutation sweeps are excluded. Only native Dafny/Lean PR-reviewer results are ranked;
-core-runner experiments are not imported. Both backends require the same recorded budgets:
+core-runner experiments are not imported. The separate extended Opus/Lean bucket above is
+explicitly outside the default budget and never displaces a default-budget result.
+The matched-budget ranking requires both backends to record:
 six syntax repairs, five verification repairs, ten refutation repairs across five witness candidates,
 60 seconds per verifier call, 240 seconds per model call and 1,800 seconds per program,
 with assumption minimization disabled. Missing or different budgets are ineligible;

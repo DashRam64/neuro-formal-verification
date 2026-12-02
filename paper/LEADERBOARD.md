@@ -21,7 +21,7 @@ bugs or proofs of source correctness. Source mappings are provenance, not proof
 of semantic equivalence.
 
 Only completed 206-entry native PR-reviewer runs with matching recorded budgets
-enter the ranking, for either backend: six syntax repairs, five verification
+enter the default ranking, for either backend: six syntax repairs, five verification
 repairs, ten refutation repairs across five witness candidates, 60 seconds per
 verifier call, 240 seconds per model call and 1,800 seconds per program, with
 assumption minimization disabled. Missing or different budgets are ineligible,
@@ -32,7 +32,7 @@ Scores are never aggregated across runs or attempts. Partial runs,
 interrupted attempts and pilots cannot displace that result. The selected date, NFV commit
 and budgets remain visible; best historical scores do not measure only the
 latest implementation.
-The page and downloadable data retain only one selected result per
+The page and downloadable data retain only one selected default-budget result per
 tool/backend/model configuration, with no run-history listing. Older runs,
 pilots and failures remain in Actions and the persistent Discussion archives.
 Raw verdict counts remain available in the downloadable data and linked
@@ -45,6 +45,17 @@ Such runs retain a failed Actions status even after publishing complete statisti
 New runs record a shared request policy of 64,000 output tokens, including
 reasoning, at medium effort through the configured Copilot provider. Requested
 headroom does not establish that different providers honor the same output limit.
+
+An **extended-budget Opus/Lean bucket** appears above the default ranking when a
+completed native run matches its separately recorded profile: twelve draft
+repairs, twelve verification repairs, twelve refutation repairs for one witness,
+120 seconds per verifier call, 1,200 seconds per model call and 9,000 seconds per
+entry, with assumption minimization disabled. Its best full run is selected by
+the same F1, coverage and recency rules, but never displaces a default-budget
+result. The bucket is explicitly outside the default budget; the download keeps
+it separately under `extended_opus_lean` and records `extended_opus_budgets`.
+This is not an import of the historical core-runner experiment or a guarantee of
+equivalent modeling, proof search or cost.
 
 Ranking uses **F1**, then decisive coverage and recency. For this benchmark,
 **recall = agreement** with inherited labels over all 206 entries and
