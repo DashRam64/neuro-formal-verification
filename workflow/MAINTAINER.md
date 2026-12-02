@@ -298,10 +298,12 @@ predictions (accuracy) and decisive predictions (coverage) over all 206 entries.
 **Precision** means accuracy among decisive results, or **N/A** if none, not
 incorrect-class precision. Unevaluated entries stay in the denominator;
 interrupted sweeps publish **PARTIAL** statistics and remain unsuccessful.
-Transient model-service errors, including the SDK's explicit empty-response
-error, get at most four transport attempts with the same request and timeout;
-they do not consume additional proof-repair rounds. Persistent errors still
-stop the worker. Completed checkpoints are retained, but workers do not resume
+Transient model-service errors get at most four transport attempts with the same
+request and timeout; they do not consume additional proof-repair rounds. An
+empty-response error alone is not considered transient: a provider can bill its
+entire output-token allowance without returning a choice. Such errors fail
+immediately rather than repeating the paid request or becoming a property outcome.
+Persistent errors still stop the worker. Completed checkpoints are retained, but workers do not resume
 them automatically. With explicit approval for the exact unfinished count,
 dispatch with `resume_run_id=<original-run-id>` and `resume_entries=<count>`,
 the original model/backend, and empty `review_budgets` and `sample_seed`.

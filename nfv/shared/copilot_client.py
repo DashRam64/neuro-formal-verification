@@ -132,7 +132,6 @@ _TRANSIENT = (
     "429", "rate limit", "too many requests",
     "temporarily unavailable", "service unavailable",
     "connection reset", "connection aborted", "server disconnected",
-    "no response was returned. send your message again to retry.",
 )
 
 
@@ -140,7 +139,8 @@ def _is_transient(exc: BaseException) -> bool:
     """True for failures that carry no information about the program under test.
 
     A timeout is deliberately excluded: it is a real budget being exceeded and
-    must stay visible as such.
+    must stay visible as such. An empty response alone does not establish a
+    transient transport failure.
     """
     if isinstance(exc, TimeoutError):
         return False
