@@ -1,0 +1,30 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+name: NFV isolated output-headroom probe
+on:
+  workflow_dispatch:
+    inputs:
+      output_caps:
+        description: One or two output-token ceilings; each replays exactly two saved requests
+        type: string
+        default: "[16000,32000]"
+      model_timeout:
+        description: Same per-request deadline for all probe arms (240-600 seconds)
+        type: number
+        default: 600
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+  copilot-requests: none
+concurrency:
+  group: nfv-isolated-output-probe-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  probe:
+    uses: ./.github/workflows/nfv-output-probe.lock.yml
+    with:
+      output_caps: ${{ inputs.output_caps }}
+      model_timeout: ${{ inputs.model_timeout }}
+    secrets: inherit

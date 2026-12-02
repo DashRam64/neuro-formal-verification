@@ -1,0 +1,78 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+import asyncio
+import hashlib
+import json
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock
+
+from copilot.generated.session_events import SessionEventType
+
+from nfv_workflow.github import Abstain
+from nfv_workflow.output_probe import replay, saved_request, validate_options
+
+
+class OutputProbeTests(unittest.TestCase):
+    def test_extracts_exact_request_and_rejects_changed_or_multiturn_sessions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "session" / "events.jsonl"
+            path.parent.mkdir()
+            prompt = json.dumps({"frozen_model": "def nfv_goal : Prop := True", "proposition": "nfv_goal"})
+            events = [{"type": "user.message", "data": {"content": prompt}},
+                      {"type": "system.message", "data": {"role": "system", "content": "exact system"}}]
+            raw = "\n".join(json.dumps(event) for event in events).encode()
+            path.write_bytes(raw)
+            request = saved_request(directory, "session", hashlib.sha256(raw).hexdigest())
+            self.assertEqual((request["system"], request["prompt"]), ("exact system", prompt))
+            path.write_bytes(raw + b"\n")
+            with self.assertRaisesRegex(Abstain, "hash changed"):
+                saved_request(directory, "session", hashlib.sha256(raw).hexdigest())
+            raw += b"\n" + json.dumps(events[0]).encode()
+            path.write_bytes(raw)
+            with self.assertRaisesRegex(Abstain, "single fresh-session"):
+                saved_request(directory, "session", hashlib.sha256(raw).hexdigest())
+
+    def test_caps_are_bounded_before_inference(self):
+        for caps, timeout in [([16000, 32000], 600), ([64000], 240)]:
+            validate_options(caps, timeout)
+        for caps, timeout in [([16000] * 2, 600), ([16000, 32000, 64000], 600),
+                              ([True], 600), ([[16000]], 600), ([128000], 600),
+                              ([16000], 601)]:
+            with self.subTest(caps=caps, timeout=timeout), self.assertRaises(Abstain):
+                validate_options(caps, timeout)
+
+    def test_replays_unchanged_prompts_once_per_cap_and_retains_failed_usage(self):
+        class Session:
+            def on(self, callback):
+                self.callback = callback
+                return lambda: None
+            async def send_and_wait(self, prompt, timeout):
+                self.callback(SimpleNamespace(type=SessionEventType.ASSISTANT_USAGE,
+                                               data=SimpleNamespace(output_tokens=16000)))
+                raise RuntimeError("No response was returned")
+            disconnect = AsyncMock()
+        client = SimpleNamespace(create_session=AsyncMock(side_effect=lambda **kwargs: Session()))
+        provider = {"type": "openai", "base_url": "http://api-proxy:10002"}
+        chat = SimpleNamespace(_client=client, _provider=provider)
+        request = {"session_id": "original", "system": "exact system", "prompt": "exact prompt",
+                   "system_sha256": "system-hash", "prompt_sha256": "prompt-hash"}
+        for cap in (16000, 32000):
+            result = asyncio.run(replay(chat, request, cap, 600))
+            self.assertEqual(result["response"], "")
+            self.assertEqual(result["error"]["type"], "RuntimeError")
+            self.assertEqual(result["usage_events"][0]["output_tokens"], 16000)
+        self.assertEqual(client.create_session.await_count, 2)
+        for call, cap in zip(client.create_session.await_args_list, (16000, 32000)):
+            self.assertEqual(call.kwargs["provider"], {**provider, "max_output_tokens": cap})
+            self.assertEqual(call.kwargs["reasoning_effort"], "medium")
+            self.assertEqual(call.kwargs["system_message"], {"mode": "replace", "content": "exact system"})
+            self.assertEqual(call.kwargs["available_tools"], [])
+        self.assertNotIn("max_output_tokens", provider)
+
+
+if __name__ == "__main__":
+    unittest.main()
