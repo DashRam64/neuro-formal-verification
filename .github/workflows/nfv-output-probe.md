@@ -44,6 +44,18 @@ safe-outputs:
     create-issue: false
   noop:
     report-as-issue: false
+  jobs:
+    probe-checkpoint:
+      description: Check saved diagnostic evidence without changing benchmark outcomes
+      runs-on: ubuntu-latest
+      permissions:
+        actions: read
+      steps:
+        - uses: actions/download-artifact@v8.0.1
+          with:
+            name: nfv-output-probe-${{ github.run_id }}-${{ github.run_attempt }}
+            path: probe-evidence
+        - run: jq -e '.diagnostic_only == true and .completed == true' probe-evidence/summary.json
 steps:
   - name: Require explicit personal billing
     env:
