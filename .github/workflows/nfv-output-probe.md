@@ -9,8 +9,8 @@ on:
         type: string
         default: "[16000,32000]"
       model_timeout:
-        type: number
-        default: 600
+        type: string
+        default: "600"
 permissions:
   contents: read
   actions: read
