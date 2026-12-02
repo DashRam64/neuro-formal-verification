@@ -323,7 +323,9 @@ async def run_property(claim, bundle, chat, directory, limits, verifier=None):
                            "by a successful abstraction. If translation was declined, reconsider the "
                            "specific limitation using the captured documented domain and a faithful supported "
                            "representation; return a complete translation or a specific explicit failure, "
-                           "never invented semantics. This is the last stage allowed to change computation.",
+                           "never invented semantics. If the same unsupported limitation remains, repeat "
+                           "the earlier failure diagnostic verbatim, not a rephrasing. "
+                           "This is the last stage allowed to change computation.",
             "source_context": context, "draft": draft, "typecheck": diagnostics(result)})
     model = translation["model"]
     save(directory / "translation.json", translation)

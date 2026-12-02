@@ -74,6 +74,9 @@ must preserve relevant differences. Float semantics and general dynamic
 objects still need faithful models, not arbitrary integer replacements.
 Explicit translation failures share the bounded draft-repair allowance with
 syntax/type errors; an identical repeated refusal stops further draft calls.
+After reconsidering a refused draft, repeat its failure diagnostic verbatim
+if the same unsupported semantics still prevent translation. Rephrasing an
+unchanged limitation is not new feedback and wastes the remaining allowance.
 Never invent semantics merely to avoid a refusal.
 
 TRANSLATION / SYNTAX REPAIR: return a complete JSON object:
