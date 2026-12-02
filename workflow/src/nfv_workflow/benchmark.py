@@ -489,6 +489,15 @@ def render(summary):
         lines += [f"Actions run created (UTC): {text(summary['publication_run_created_at'])}.", ""]
     if total == 5:
         lines += ["Five-entry pilot only; this is not a full-dataset accuracy estimate.", ""]
+    if run.get("continuation"):
+        continuation = run["continuation"]
+        source_url = (f"https://github.com/{run['repository']}/actions/runs/"
+                      f"{continuation['source_run_id']}")
+        lines += [f"Checkpoint continuation of [the original run]({source_url}): "
+                  f"retains {continuation['reused']} completed entries and retries only "
+                  f"{continuation['pending']} unfinished entries with the original reviewer "
+                  "revision, model and budgets. Credits include both attempts; the original "
+                  "run and its failures remain unchanged.", ""]
     if summary.get("recovered_shards"):
         lines += [f"Recovered **{len(summary['recovered_shards'])} shard checkpoints** from backup agent artifacts "
                   "without rerunning inference; the same native evidence checks apply.", ""]

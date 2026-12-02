@@ -302,7 +302,17 @@ Transient model-service errors, including the SDK's explicit empty-response
 error, get at most four transport attempts with the same request and timeout;
 they do not consume additional proof-repair rounds. Persistent errors still
 stop the worker. Completed checkpoints are retained, but workers do not resume
-them automatically; another billable sweep requires approval.
+them automatically. With explicit approval for the exact unfinished count,
+dispatch with `resume_run_id=<original-run-id>` and `resume_entries=<count>`,
+the original model/backend, and empty `review_budgets` and `sample_seed`.
+Preparation revalidates the original Actions-owned inputs and native evidence
+before spending credits. Only unfinished entries run; completed abstentions
+also remain fixed. The reviewer release, properties and budgets stay frozen,
+while a separate pinned selector handles continuation orchestration.
+The new run retains provenance, original failures, unchanged completed reports,
+and combined original/retry usage ledgers. Interrupted continuations remain
+partial. Another continuation or sweep requires approval; this path accepts an
+original run, not an already continued run.
 Model-conditional verdicts are not source-correctness claims; original dataset
 labels are not independently proved facts. Lean verification requires its frozen
 whole-goal proof and a separate nonempty input-domain proof; refutation requires

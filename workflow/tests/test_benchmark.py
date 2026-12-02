@@ -1443,6 +1443,10 @@ class BenchmarkTests(unittest.TestCase):
         for name in ("NFV_PROOF_ROUNDS_VERIF", "NFV_NUM_REFUT", "NFV_MODEL_TIMEOUT"):
             self.assertIn(f"{name}: ${{{{ vars.{name} }}}}", coordinator)
         self.assertIn('review_budgets:', coordinator)
+        self.assertIn('resume_run_id:', coordinator)
+        self.assertIn('--pending-count "$RESUME_ENTRIES"', coordinator)
+        self.assertIn('nfv-bench-resume-source-${{ steps.prepare.outputs.sweep_id }}', coordinator)
+        self.assertIn('nfv-control/workflow/src/nfv_workflow/benchmark_resume.py', worker)
         self.assertIn("NFV_REVIEW_BUDGETS: ${{ github.event_name == 'workflow_dispatch' && "
                       "inputs.review_budgets || vars.NFV_REVIEW_BUDGETS }}", coordinator)
         self.assertNotIn("inputs.review_budgets", worker)
