@@ -1852,6 +1852,8 @@ class AuditTests(ScratchTest):
         for name in ("NFV_SIMPLIFY_REFUTATIONS", "NFV_CHECK_FIXES"):
             self.assertIn(f"{name}: ${{{{ vars.{name} || 'true' }}}}", text)
             self.assertIn(f'echo "{name}=${name}"', text)
+        self.assertIn("Accepted refutations from either backend", text)
+        self.assertIn("with no backend-specific flags", text)
 
 
 @unittest.skipUnless(shutil.which("dafny"), "Dafny integration requires installed Dafny")

@@ -107,6 +107,11 @@ nfv-workflow present --report .\nfv-evidence\report.json `
 
 It writes separate hash-bound `presentation.json` and generated `comment.md`;
 accepted evidence is unchanged. Never manually edit generated reports.
+`presentation-transcript.json` retains raw responses, available usage and
+validation diagnostics, including rejected JSON or mappings. The reviewer keeps
+this transcript alongside its evidence too. Presentation remains one call per
+finding, with no automatic repair calls or proof reruns; invalid output still
+stops publication.
 
 Publication of trusted local evidence is preview-only unless `--apply` is given:
 
