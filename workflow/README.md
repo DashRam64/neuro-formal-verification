@@ -29,6 +29,9 @@ not require AW, Actions workflows or an NFV installation in the target
 repository. It does not run the nightly benchmark unless `--benchmark` is
 explicitly selected.
 
+For the shared engine and preparation/output paths, see the
+[workflow diagram](MAINTAINER.md#connected-nfv-workflows).
+
 ## AW-based review
 
 Same-repository PRs targeting any branch are eligible; fork PRs are

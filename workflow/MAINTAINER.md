@@ -8,6 +8,52 @@ To review a PR, choose [AW-based or Docker-based review](README.md#choose-how-to
 Installing the AW reviewer in a repository? Use [onboarding](ONBOARDING.md).
 Repository variables and secrets are in [configuration](REFERENCE.md).
 
+## Connected NFV workflows
+
+AW review, local review and the benchmark share the native PR-review engine,
+but differ in input preparation and publication:
+
+```mermaid
+flowchart TD
+  PR["PR event"] --> Admit["AW admission and immutable snapshot"]
+  Admit --> Context["Reusable source-context AW"]
+  Context --> Manifest["Bounded file/symbol manifest"]
+  Manifest --> Capture["Recapture immutable source blobs"]
+  Capture --> Extract["Extract whole intended properties"]
+
+  Local["Local skill: change + intent or PR URL"] --> LocalCapture["Capture immutable source blobs"]
+  Hints["Optional context manifest"] -.-> LocalCapture
+  LocalCapture --> Extract
+
+  Extract --> Engine["Shared PR-review engine"]
+  Engine --> Freeze["Translate, validate and freeze model"]
+  Freeze --> Verify["Native verification: Dafny or Lean"]
+  Verify -->|proved| Proof["NFV proof"]
+  Verify -->|not proved| Refute["Whole-property refutation + witness checks"]
+  Refute --> Outcomes["NFV refutation or abstention"]
+  Proof --> Evidence["Native evidence and deterministic report"]
+  Outcomes --> Evidence
+  Evidence --> AWPublish["AW review: publish PR comment"]
+  Evidence --> LocalReport["Local review: Markdown report only"]
+
+  Bench["Frozen 206-entry benchmark"] --> Blind["Label-blinded cases + supplied specifications"]
+  Blind --> Shards["Isolated shard workers"]
+  Shards --> Engine
+  Evidence --> Revalidate["Benchmark: revalidate native evidence"]
+  Revalidate --> Score["Score against withheld labels"]
+  Score --> AWStats["AW benchmark: artifacts, archive and dashboard"]
+  Score --> LocalStats["Docker/local benchmark: summary and retained evidence"]
+```
+
+Only the selected mode's output path runs. The benchmark skips PR intent
+extraction and repository-context gathering; it uses supplied specifications.
+Only AW review runs the dedicated source-context agent. Local review accepts
+optional path/symbol hints, recaptured as immutable source rather than trusted
+prose contracts. Both Docker and AW support native Dafny and Lean pipelines.
+Operational failures are retained separately from formal model outcomes.
+NFV proofs and refutations concern translated models under stated assumptions,
+not source-correctness proofs or confirmed source bugs.
+
 ## Installer and workflow maintenance
 
 The Linux-first [installer](install.py) needs Python 3.10+, Git and authenticated
