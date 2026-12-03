@@ -102,6 +102,59 @@ occurred, not because the sweep was interrupted. The 26 response-usage ledgers
 record 4,184.73278 AIC; recorded usage is not an invoice or a guarantee of
 accounting for an aborted request without a final usage event.
 
+### Native Lean budget comparison
+
+These completed native sweeps use the frozen dataset and recorded 64k/medium
+request policy. The two extended runs share reviewer revision
+`700d3bcce381407ff4150adfc777dbf293e8bc0f`; the two default GPT runs share
+`c514951f72b7a240dbc240373e54f32d329177d4`.
+
+| Model / statistics | Budget | F1 | Accuracy | Precision | Coverage | Infra failures | Recorded est. USD |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Opus 5.5](https://github.com/microsoft/neuro-formal-verification/discussions/111#discussioncomment-20094858) | Extended | 81.72% | 73.79% | 91.57% | 80.58% | 3 | $64.85 |
+| [GPT-5.6](https://github.com/microsoft/neuro-formal-verification/discussions/111#discussioncomment-20096860) | Extended | 71.81% | 58.74% | 92.37% | 63.59% | 0 | $39.86 |
+| [GPT-6.2](https://github.com/microsoft/neuro-formal-verification/discussions/111#discussioncomment-20092521) | Default | 66.27% | 53.88% | 86.05% | 62.62% | 0 | $12.84 |
+| [GPT-5.6](https://github.com/microsoft/neuro-formal-verification/discussions/111#discussioncomment-20093402) | Default | 66.25% | 51.46% | 92.98% | 55.34% | 0 | $26.50 |
+
+Every sweep settled all 206 entries with none unfinished. Native acceptance
+records, case-bound infrastructure failures and all expected response-usage
+ledgers were independently replayed against the published statistics; this was
+evidence validation, not fresh local Lean kernel execution. Extended Opus records
+6,484.83114 AIC, extended GPT-5.6 3,986.24872 AIC, default GPT-6.2 1,283.52825 AIC
+and default GPT-5.6 2,650.46428 AIC, including inference and threat detection.
+The extended profile improves GPT-5.6 F1 by 5.56 percentage points in these runs,
+but Opus F1 is 0.91 points below its default-budget reference above. Different
+runs and reviewer revisions do not isolate the causal effect of budget.
+
+The following diagnostic counts contrast these extended runs with the selected
+default-budget Dafny/Lean runs. Infrastructure failures are separate from
+abstentions; validation failures include translation and witness acceptance,
+not solely Lean type errors.
+
+| Model / backend | Budget | Validation failures | Proof search exhausted | Abstentions | Infra failures |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Opus 5.5 / Dafny | Default | 10 | 10 | 20 | 0 |
+| Opus 5.5 / Lean | Default | 25 | 2 | 27 | 5 |
+| Opus 5.5 / Lean | Extended | 35 | 2 | 37 | 3 |
+| GPT-5.6 / Dafny | Default | 30 | 13 | 43 | 0 |
+| GPT-5.6 / Lean | Default | 78 | 14 | 92 | 0 |
+| GPT-5.6 / Lean | Extended | 66 | 9 | 75 | 0 |
+| GPT-6.2 / Dafny | Default | 70 | 6 | 76 | 0 |
+| GPT-6.2 / Lean | Default | 75 | 2 | 77 | 0 |
+
+Extended Opus's 35 validation failures comprise 23 translation refusals
+(10 primarily floating-point semantics, 10 dynamic list element types and
+three Unicode semantics) and 12 invalid witness responses (eight malformed JSON,
+four non-concrete values). Its other two abstentions exhausted proof search.
+Extended GPT-5.6 has 65 translation refusals, one failure to establish a feasible
+input for the frozen domain, and nine proof-search abstentions. These are
+recorded diagnostics, not proofs that faithful modeling is impossible.
+The other runs' broad validation counts do not establish the same detailed causes.
+Default comparison run IDs are `46723838807` (Opus/Dafny), `46968712157`
+(Opus/Lean), `46723840141` (GPT-5.6/Dafny), `46981267011` (GPT-5.6/Lean),
+`46723839122` (GPT-6.2/Dafny) and `46981259410` (GPT-6.2/Lean); their statistics
+remain linked from the leaderboard archives.
+
 ## Tool integrations
 
 **New-tool submissions are not currently open.** There is no tool-proposal issue
