@@ -15,7 +15,7 @@ Results are conditional MODEL refutations or model-conditional proofs, never
 confirmed source bugs or source-correctness claims.
 
 User-facing commands and dependency setup are in
-[the local maintainer guide](../../../workflow/MAINTAINER.md#local-skill-and-asynchronous-runs).
+[the Docker-based review guide](../../../workflow/README.md#docker-based-review).
 If this skill is copied into another repository, read that guide from the same
 trusted NFV revision as the installed runtime. Never install dependencies from
 the repository being inspected.

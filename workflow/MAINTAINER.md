@@ -3,8 +3,9 @@ Licensed under the MIT License. -->
 
 # NFV PR reviewer maintainer guide
 
-For developers and maintainers working on NFV or running its CLI locally.
-Installing NFV in a repository? Use [onboarding](ONBOARDING.md) instead.
+For developers and maintainers working on NFV and its runtime.
+To review a PR, choose [AW-based or Docker-based review](README.md#choose-how-to-review-a-pr).
+Installing the AW reviewer in a repository? Use [onboarding](ONBOARDING.md).
 Repository variables and secrets are in [configuration](REFERENCE.md).
 
 ## Installer and workflow maintenance
@@ -124,12 +125,10 @@ and `--presentation`; rendering does not rerun proofs.
 
 ## Local skill and asynchronous runs
 
-The [local NFV skill](../.github/skills/nfv-local/SKILL.md) wraps the existing
-review and benchmark engine without requiring GitHub Actions. Install from a
-trusted NFV release containing the local CLI, not from the inspected repository:
-
-Developers can [install and invoke it from their own repository](#use-the-dockerized-skill-from-your-repository)
-without maintaining an NFV source checkout.
+User installation, coding-agent prompts and PR-review commands are in the
+[Docker-based review guide](README.md#docker-based-review). The following
+details cover runtime development and native execution from a trusted NFV
+checkout, not the inspected repository:
 
 ```powershell
 python -m pip install ".[inference]" "./workflow[local]"
@@ -181,168 +180,16 @@ can still run, but those skips do not validate source capture.
 
 ### Use the Dockerized skill from your repository
 
-For a developer, the working directory is the existing `OWNER/REPO` checkout.
-This procedure applies to any `github.com/OWNER/REPO` repository.
-The skill and trusted launcher live in personal directories; only the
-dependency container contains Dafny, Z3 and the inference SDK. The inspected
-repository is never mounted, checked out at the PR head, imported or executed.
-You do not need to clone NFV or add its packages to your project's environment.
-
-Use Bash on Linux or WSL, with Python 3.11+ and venv support, Git, GitHub CLI,
-Copilot CLI and a running Docker daemon with Linux amd64 container support.
-Check these in the same terminal from which you launch Copilot:
-
-```bash
-python3 --version
-git --version
-gh auth status
-copilot --version
-docker info
-```
-
-Authenticate GitHub CLI with `gh auth login` if necessary. Do not run Copilot
-as root. Docker access is required for the launcher, not just image builds;
-the Docker group grants effectively root-level access and requires approval
-on managed machines. In WSL, use a Linux virtualenv rather than a Windows one.
-Paste commands without Markdown code-fence lines.
-
-**Choose a trusted revision.** Use the latest published stable NFV release that
-contains `nfv-workflow local start --pr`, resolved once to a full commit SHA,
-following [release selection](ONBOARDING.md#select-a-release). If no such release
-exists, stop or explicitly authorize testing a maintainer-provided development
-SHA. Never substitute the default branch tip. Replace `APPROVED_NFV_SHA` in the
-following prompt with that exact 40-character SHA.
-
-Start `copilot` from your own repository checkout and ask it:
-
-> Install the personal nfv-local skill and its Docker runtime from
-> microsoft/neuro-formal-verification at APPROVED_NFV_SHA. Download that exact
-> revision's `.github/skills/nfv-local/SKILL.md` and `workflow/MAINTAINER.md`.
-> Install the skill under `~/.copilot/skills/nfv-local`; stop if an installation
-> already exists rather than overwriting it. Keep the matching guide and an
-> isolated launcher virtualenv under `~/.local/share/nfv/APPROVED_NFV_SHA`.
-> Install both NFV packages from that revision, using only the workflow's
-> `[local]` extra on the host. Build the Docker image from the same pinned remote
-> Git context, tagged `nfv-local:APPROVED_NFV_SHA`. Check host and container
-> `local start --help`. Do not clone NFV into my checkout, install my repository's
-> dependencies, change repository files, start inference or publish anything.
-
-The setup agent can use GitHub's read-only contents API to download the skill
-and guide at the selected SHA. The launcher installation is:
-
-```bash
-NFV_SHA=APPROVED_NFV_SHA
-NFV_HOME="$HOME/.local/share/nfv/$NFV_SHA"
-python3 -m venv "$NFV_HOME/venv"
-"$NFV_HOME/venv/bin/python" -m pip install \
-  "neuro-formal-verification @ git+https://github.com/microsoft/neuro-formal-verification.git@$NFV_SHA" \
-  "neuro-formal-verification-workflow[local] @ git+https://github.com/microsoft/neuro-formal-verification.git@$NFV_SHA#subdirectory=workflow"
-docker build --platform linux/amd64 -t "nfv-local:$NFV_SHA" \
-  "https://github.com/microsoft/neuro-formal-verification.git#$NFV_SHA"
-```
-
-These package installs and the image build download trusted NFV source
-temporarily; they do not require a user-maintained NFV checkout. No prebuilt
-registry image is assumed. Installation and image building do not run inference.
-Keep the SHA-pinned launcher, skill, guide and image together when upgrading.
-
-Restart Copilot so it discovers the skill. Before launching the new session,
-configure `COPILOT_GITHUB_TOKEN` securely in its terminal environment for the
-approved inference account; use `GH_TOKEN` for authenticated source API access.
-Never paste tokens into agent chat, shell command arguments or files. Copilot
-CLI sign-in or `gh auth login` alone does not configure these container
-environment variables. Do not let the agent print or retrieve token values.
-The Docker worker receives environment credentials, not your home directory.
-
-Now ask Copilot, replacing the PR number, SHA and model:
-
-> Use nfv-local to review https://github.com/OWNER/REPO/pull/NUMBER.
-> Use the launcher at ~/.local/share/nfv/APPROVED_NFV_SHA/venv/bin/nfv-workflow,
-> the matching guide at ~/.local/share/nfv/APPROVED_NFV_SHA/MAINTAINER.md,
-> Docker image nfv-local:APPROVED_NFV_SHA and model APPROVED_MODEL.
-> Keep runs under ~/.local/share/nfv/runs. Confirm the PR scope and billing
-> account and obtain my explicit authorization before starting inference.
-> Return the asynchronous run ID and keep the generated Markdown report local.
-> Do not execute PR code or publish anything.
-
-A target clone is not required for PR capture; the URL identifies the source.
-The PR description, discussion and immutable comparison commit
-messages supply intent; `--intent-file` can add explicit intent.
-
-After authorizing the chosen scope and model, the underlying launch command is:
-
-```bash
-"$NFV_HOME/venv/bin/nfv-workflow" local --runs-dir "$HOME/.local/share/nfv/runs" \
-  start --pr https://github.com/OWNER/REPO/pull/NUMBER \
-  --runtime docker --image "nfv-local:$NFV_SHA" \
-  --model APPROVED_MODEL --authorize-inference
-```
-
-The worker is detached. Later ask Copilot to check the recorded run ID or
-retrieve its report; it must reuse the same launcher and runs directory, not
-restart inference. No report is posted to GitHub automatically. Local compute
-avoids Actions minutes, not Copilot inference charges.
+See [Dockerized skill setup](README.md#use-the-dockerized-skill-from-your-repository)
+and [reviewing a PR from a coding agent](README.md#review-a-pr-from-your-coding-agent)
+in the user guide.
 
 ### Add the skill to a coding agent
 
-Installing the Python CLI does not install the agent skill, and copying the
-skill does not install its runtime dependencies. Set up both from the same
-trusted NFV revision. Until a stable release includes this feature, use an
-explicitly approved development checkout for testing.
+See [coding-agent skill installation](README.md#add-the-skill-to-a-coding-agent)
+for personal/project discovery and the matching pinned user guide.
 
-For GitHub Copilot, copy the complete `.github\skills\nfv-local` folder into
-the target repository's `.github\skills` directory (project scope), or into
-`$HOME\.copilot\skills` (personal scope across repositories). For example,
-from the trusted NFV checkout, install a personal skill without overwriting
-an existing installation:
-
-```powershell
-$nfv = (Get-Location).Path
-$skills = Join-Path $HOME '.copilot\skills'
-$target = Join-Path $skills 'nfv-local'
-if (Test-Path -LiteralPath $target) {
-  throw 'nfv-local is already installed; review it before replacing it.'
-}
-New-Item -ItemType Directory -Force -Path $skills | Out-Null
-Copy-Item -LiteralPath (Join-Path $nfv '.github\skills\nfv-local') `
-  -Destination $target -Recurse
-```
-
-For a project installation, set `$skills` to the target repository's absolute
-`.github\skills` path instead. Commit the copied skill only if you intend to
-share it with that repository's contributors. Other coding agents supporting
-the Agent Skills standard may use `.agents\skills` or `.claude\skills`; follow
-the agent's documented discovery location rather than assuming all hosts
-support the same directories.
-See [Copilot's supported skill locations](https://docs.github.com/en/copilot/concepts/customizations/agent-skills).
-
-Open or restart the coding-agent session in the target repository so it can
-discover `nfv-local`. Ensure the agent's execution environment can run
-`nfv-workflow local --help` and `git --version`. Activating a virtual environment
-in a separate user terminal does not necessarily activate it for the agent.
-If necessary, give the agent the absolute path to the trusted environment's
-`Scripts\nfv-workflow.exe` on Windows, or `bin\nfv-workflow` on Linux.
-For copied skills, also provide the trusted checkout's absolute
-`workflow\MAINTAINER.md` path: the skill's repository-relative documentation
-link no longer points to NFV after copying. Keep that checkout available or
-retrieve the guide from the same pinned NFV revision.
-
-Invoke it by name in an agent prompt, for example:
-
-> Use nfv-local to review the committed change from dev to HEAD. Intent:
-> retries must not duplicate writes. Use my approved model and Docker runtime.
-> Show the scope and billing requirements before starting; keep the report local.
-
-For a developer starting in their own repository rather than an NFV checkout,
-use the [Dockerized setup prompt](#use-the-dockerized-skill-from-your-repository).
-
-The agent should load the skill, check prerequisites and obtain authorization,
-then return an asynchronous run ID. A later request such as "Check the status
-of NFV run RUN_ID" retrieves progress without restarting inference. Skill
-discovery is not authorization to spend credits or publish results. Personal
-skills and local runtime installations are not automatically available to
-cloud agents; a cloud session needs its own setup and is not this local
-compute experience.
+### Runtime lifecycle and source capture
 
 The following commands are **billable**. `--authorize-inference` records the
 caller's explicit authorization; it is not a billing cap. Native compute avoids
