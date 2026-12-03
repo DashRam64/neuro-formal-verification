@@ -137,7 +137,7 @@ def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None,
            "started_at": now(), "total": count, "shards": shards, "billing": "personal-pat"}
     if execution == "local":
         run["execution"] = "local"
-    from .chat import inference_policy
+    from .inference_policy import inference_policy
     run["inference"] = inference_policy()
     if size != SHARD_SIZE:
         run["shard_size"] = size
@@ -311,7 +311,7 @@ def run_cases(payload_path, output):
     run = payload["run"]
     backend = run_backend(run)
     limits = Limits(**run["limits"])
-    from .chat import inference_policy
+    from .inference_policy import inference_policy
     if run.get("inference") != inference_policy():
         raise Abstain("Benchmark inference settings changed after preparation")
     if limits.minimize_assumptions is not False or env.get("NFV_MODEL") != run["model"]:

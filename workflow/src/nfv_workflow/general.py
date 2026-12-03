@@ -586,7 +586,7 @@ async def run(bundle, properties, output, chat, limits=None, verifier=None, *, b
               "limits": asdict(limits), "findings": [], "verified": [], "failures": [],
               "errors": [], "properties": [], "infrastructure_failures": [], "backend": backend}
     if chat is not None:
-        from .chat import inference_policy
+        from .inference_policy import inference_policy
         report["inference"] = inference_policy()
     if backend == "lean":
         report["followup_status"] = "Lean keeps all assumptions frozen; optional simplification and candidate-fix follow-ups are not supported."

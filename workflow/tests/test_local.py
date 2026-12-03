@@ -450,6 +450,25 @@ class LocalTests(unittest.TestCase):
                 local.benchmark_shard(directory, 0)
             cases.assert_not_called()
 
+    def test_container_benchmark_preparation_needs_no_host_inference_sdk(self):
+        script = textwrap.dedent("""
+            import sys
+            from nfv_workflow import benchmark
+            from nfv_workflow.general import Limits
+            for backend in ("dafny", "lean"):
+                benchmark.prepare(sys.argv[1], sys.argv[2] + backend, "a" * 40,
+                                  "test-model", "local/repository", "123", "1",
+                                  Limits(minimize_assumptions=False), count=5,
+                                  backend=backend, execution="local")
+            assert "copilot" not in sys.modules
+        """)
+        result = subprocess.run(
+            [sys.executable, "-S", "-c", script,
+             str(ROOT / "paper" / "data" / "nl2post_safe.json"), str(self.directory / "prepared-")],
+            cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT / "workflow" / "src")},
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_benchmark_concurrency_is_frozen_and_rejects_unsupported_scope(self):
         options = ["local", "--runs-dir", str(self.directory), "start",
                    "--runtime", "docker", "--model", "test-model", "--authorize-inference"]
