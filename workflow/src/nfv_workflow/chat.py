@@ -12,12 +12,8 @@ from nfv.shared.copilot_client import CopilotChat, LLMResponse
 from nfv.shared.account import Account, AccountError, check_account
 
 from .github import Abstain
+from .inference_policy import inference_policy
 from .outcomes import InferenceFailure
-
-
-def inference_policy():
-    return {"requested_max_output_tokens": 64000, "reasoning_effort": "medium",
-            "provider_policy": "configured-copilot-provider"}
 
 
 class WorkflowChat(CopilotChat):

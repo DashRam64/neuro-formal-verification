@@ -105,7 +105,9 @@ def shard_size(limits):
 
 
 def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None, *, count=TOTAL,
-            sample_seed="", backend="dafny"):
+            sample_seed="", backend="dafny", execution="actions"):
+    if execution not in ("actions", "local"):
+        raise Abstain("Unsupported benchmark execution location")
     release, repo = sha(release), repository(repo)
     if backend not in BACKENDS:
         raise Abstain("Benchmark backend must be dafny or lean")
@@ -133,7 +135,9 @@ def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None,
            "dataset_sha256": hashlib.sha256(Path(dataset).read_bytes()).hexdigest(),
            "tool": "nfv", "backend": backend,
            "started_at": now(), "total": count, "shards": shards, "billing": "personal-pat"}
-    from .chat import inference_policy
+    if execution == "local":
+        run["execution"] = "local"
+    from .inference_policy import inference_policy
     run["inference"] = inference_policy()
     if size != SHARD_SIZE:
         run["shard_size"] = size
@@ -285,8 +289,6 @@ def validate_infrastructure_failure(directory, case, run):
 
 
 def worker(payload_path, output):
-    from .followups import Options
-
     env = os.environ
     if (env.get("GITHUB_AW") != "true" or env.get("AWF_REFLECT_ENABLED") != "1"
             or not env.get("COPILOT_SDK_URI") or not env.get("COPILOT_CONNECTION_TOKEN")
@@ -294,11 +296,22 @@ def worker(payload_path, output):
         raise Abstain("Benchmark inference requires the gh-aw AWF SDK runtime")
     if any(env.get(key) for key in ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")):
         raise Abstain("Do not expose GitHub credentials to the benchmark driver")
+    result = run_cases(payload_path, output)
+    from .sandbox import submit
+    submit(output, "benchmark_checkpoint", {})
+    return result
+
+
+def run_cases(payload_path, output):
+    """Shared inference/checkpoint loop; Actions admission remains in worker()."""
+    from .followups import Options
+
+    env = os.environ
     payload = load(payload_path)
     run = payload["run"]
     backend = run_backend(run)
     limits = Limits(**run["limits"])
-    from .chat import inference_policy
+    from .inference_policy import inference_policy
     if run.get("inference") != inference_policy():
         raise Abstain("Benchmark inference settings changed after preparation")
     if limits.minimize_assumptions is not False or env.get("NFV_MODEL") != run["model"]:
@@ -345,16 +358,18 @@ def worker(payload_path, output):
             result["errors"].append(f"{case['id']}: {exc}")
             save(target, result)
             raise
-        result["rows"].append({"id": case["id"], "prediction": label,
-                               "status": status,
-                               "elapsed_seconds": time.monotonic() - started})
+        row = {"id": case["id"], "prediction": label, "status": status,
+               "elapsed_seconds": time.monotonic() - started}
+        if label != INFRASTRUCTURE:
+            entry = report["properties"][0]
+            if entry.get("failure_kind") == "verifier_crash":
+                row.update(failure_kind="verifier_crash", diagnostic=entry["diagnostic"])
+        result["rows"].append(row)
         save(target, result)
         print(json.dumps({"event": "benchmark_case_completed", "id": case["id"],
                           "status": status}), flush=True)
     result["completed"] = True
     save(target, result)
-    from .sandbox import submit
-    submit(output, "benchmark_checkpoint", {})
     return result
 
 
@@ -483,6 +498,11 @@ def summarize(prepared, evidence, output, workers_succeeded=True, usage_director
             label = prediction(report, inputs[key], backend=run_backend(run))
             if row["prediction"] != label or row["status"] != report["properties"][0]["status"]:
                 raise Abstain("Recorded prediction disagrees with native proof evidence")
+            for field in ("failure_kind", "diagnostic"):
+                if (row.get("failure_kind") == "verifier_crash"
+                        or report["properties"][0].get("failure_kind") == "verifier_crash"):
+                    if row.get(field) != report["properties"][0].get(field):
+                        raise Abstain("Recorded verifier crash disagrees with native diagnostics")
             rows[key] = {**expected[key], **row}
         assigned = {key for key, case in expected.items() if case["shard"] == shard}
         if result.get("completed") is not True or shard_ids != assigned:
@@ -492,7 +512,10 @@ def summarize(prepared, evidence, output, workers_succeeded=True, usage_director
                 responses += 1
                 for field in USAGE_FIELDS:
                     value = response.get(field)
-                    if type(value) is int and value >= 0:
+                    valid = type(value) is int and value >= 0
+                    if field == "nano_aiu" and type(value) is float:
+                        valid = math.isfinite(value) and value >= 0
+                    if valid:
                         usage[field] += value
                         observed_usage[field] += 1
     for key, case in expected.items():
@@ -526,6 +549,9 @@ def summarize(prepared, evidence, output, workers_succeeded=True, usage_director
                                   for field, value in usage.items()} if responses else None,
                "recorded_responses": responses,
                "errors": errors, "rows": list(rows.values())}
+    crashes = sum(row.get("failure_kind") == "verifier_crash" for row in rows.values())
+    if crashes:
+        summary["verifier_crashes"] = crashes
     if recovered:
         summary["recovered_shards"] = sorted(recovered)
     if usage_directory is not None:
@@ -540,16 +566,19 @@ def render(summary):
     run = summary["run"]
     total = run["total"]
     kind = "five-entry pilot" if total == 5 else "sweep"
+    local = run.get("execution") == "local"
     url = f"https://github.com/{run['repository']}/actions/runs/{run['run_id']}"
     answered = summary["answered_accuracy"]
     lines = [f"<!-- nfv-micro-bench:{run['repository']}:{run['run_id']} -->",
-             "# nfv-micro-bench " + ("five-entry pilot" if total == 5 else "nightly") + " statistics", "",
+             "# nfv-micro-bench " + ("five-entry pilot" if total == 5 else "local" if local else "nightly") + " statistics", "",
              (f"**Complete {kind}" + (" with infrastructure failures.**" if summary.get("infrastructure_failures")
                                       else ".**")) if summary["completed"]
              else f"**PARTIAL {kind}; interrupted or unevaluated entries remain.**",
              f"Attempted **{summary.get('attempted', summary['evaluated'])}/{total}** entries; "
              f"native outcomes **{summary['evaluated']}**, infrastructure failures "
-             f"**{summary.get('infrastructure_failures', 0)}**. [Run and evidence artifacts]({url}).", "",
+             f"**{summary.get('infrastructure_failures', 0)}**. "
+             + ("Evidence is retained in the local run directory." if local
+                else f"[Run and evidence artifacts]({url})."), "",
              f"NFV `{text(run['release_sha'])}`; backend `{text(run.get('backend', 'dafny'))}`; "
              f"model `{text(run['model'])}`; personal PAT billing.",
              f"Dataset SHA-256: `{text(run['dataset_sha256'])}`.",
@@ -575,6 +604,11 @@ def render(summary):
         lines += [f"Actions run created (UTC): {text(summary['publication_run_created_at'])}.", ""]
     if total == 5:
         lines += ["Five-entry pilot only; this is not a full-dataset accuracy estimate.", ""]
+    crashes = summary.get("verifier_crashes", 0)
+    if crashes:
+        lines += [f"**Isolated verifier crashes: {crashes}.** These entries count as abstentions, "
+                  "not proofs or refutations; their diagnostics remain in the native evidence. "
+                  "Other entries were allowed to continue.", ""]
     if run.get("continuation"):
         continuation = run["continuation"]
         source_url = (f"https://github.com/{run['repository']}/actions/runs/"
@@ -601,6 +635,11 @@ def render(summary):
             lines += [f"**Incomplete credit accounting:** {credits['shards_observed']}/{credits['shards_expected']} "
                       f"shard artifacts; recorded subtotal={amount(credits['recorded_subtotal'])} AIC. "
                       "Missing credits are unavailable, not zero.", ""]
+    elif local:
+        nano_aiu = (summary.get("recorded_usage") or {}).get("nano_aiu")
+        amount = "unavailable" if nano_aiu is None else f"{nano_aiu / 1e9:.5f}"
+        lines += [f"**Recorded inference AI credits (AIC; not an invoice):** {amount}.",
+                  "Source: per-response Copilot SDK credit usage; missing values are unavailable, not zero.", ""]
     if summary["abstention_reasons"]:
         lines += ["| Abstention reason | Entries |", "|---|---:|"]
         lines += [f"| {text(reason)} | {count} |" for reason, count in sorted(summary["abstention_reasons"].items())]

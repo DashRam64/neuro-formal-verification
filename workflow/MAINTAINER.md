@@ -3,8 +3,9 @@ Licensed under the MIT License. -->
 
 # NFV PR reviewer maintainer guide
 
-For developers and maintainers working on NFV or running its CLI locally.
-Installing NFV in a repository? Use [onboarding](ONBOARDING.md) instead.
+For developers and maintainers working on NFV and its runtime.
+To review a PR, choose [AW-based or Docker-based review](README.md#choose-how-to-review-a-pr).
+Installing the AW reviewer in a repository? Use [onboarding](ONBOARDING.md).
 Repository variables and secrets are in [configuration](REFERENCE.md).
 
 ## Installer and workflow maintenance
@@ -127,6 +128,189 @@ Discussion when applied; it is separate from the installed PR-comment reviewer.
 `presentation.json` are read beside the report, or supplied with `--followups`
 and `--presentation`; rendering does not rerun proofs.
 
+## Local skill and asynchronous runs
+
+User installation, coding-agent prompts and PR-review commands are in the
+[Docker-based review guide](README.md#docker-based-review). The following
+details cover runtime development and native execution from a trusted NFV
+checkout, not the inspected repository:
+
+```powershell
+python -m pip install ".[inference]" "./workflow[local]"
+nfv-workflow local --help
+```
+
+Native execution needs Dafny 4.11.0/bundled Z3 4.12.1 or Lean 4.19.0, and an authenticated
+Copilot account with access to the explicitly selected model. Containers are
+optional. The Linux amd64 dependency image includes Python, the pinned SDK,
+Dafny/Z3, Lean 4.19.0 with bundled Std, and the trusted NFV packages; CBMC is
+not needed by this reviewer. Lean is checksum-pinned and does not use Mathlib:
+
+```powershell
+docker build --platform linux/amd64 -t nfv-local:latest .
+docker run --rm nfv-local:latest local --help
+docker run --rm --entrypoint python nfv-local:latest -m nfv.shared.config
+docker run --rm --entrypoint /opt/nfv-verifier/lean-4.19.0-linux/bin/lean nfv-local:latest --version
+```
+
+Local `--backend lean` selects the native Lean reviewer and benchmark pipeline,
+retains its native Lean evidence and never falls back to Dafny.
+`--backend dafny` remains the default; trusted `NFV_BACKEND` can supply the
+default when the flag is omitted. Each run freezes the resolved backend in
+`run.json`, so a later environment change cannot switch its verifier.
+Existing run configurations without a backend remain Dafny.
+Native Lean selection uses `NFV_LEAN_PATH` or PATH and validates Lean 4.19.0;
+it does not require the Dafny/Z3 toolchain. Docker paths come from the image,
+not the invoking shell's `NFV_LEAN_PATH`.
+
+Build only from a trusted NFV revision. The image copies only runtime packages
+and required licensing metadata, not datasets, retained results, tests or
+credentials. The local-directory build context also excludes those files;
+remote Git contexts can contain more files, so image contents use an explicit
+copy allowlist independent of context filtering. The base image and
+OS packages are not a fully reproducible dependency lock; the Dafny archive is
+checksum-verified. Runtime image tags are resolved to image IDs before launch.
+For container inference, securely set `COPILOT_GITHUB_TOKEN` in the host
+environment and, when account/API lookup needs it, `GH_TOKEN`; pass environment
+variable names, never token values in commands. Tokens are not saved in run
+metadata. No home directory or inspected checkout is mounted into the worker.
+Git and the trusted Python CLI still run on the host to capture the inputs.
+Git must be an executable on the invoking terminal's `PATH`; an app-managed
+Git available to the agent is not necessarily available in a user terminal.
+Check with `python -c "import shutil; print(shutil.which('git'))"` and
+`git --version`. If discovery prints `None`, install Git or add its executable
+directory to that terminal's `PATH` before reviewing committed changes.
+The Git-dependent offline tests skip when Git is unavailable; other tests
+can still run, but those skips do not validate source capture.
+
+### Use the Dockerized skill from your repository
+
+See [Dockerized skill setup](README.md#use-the-dockerized-skill-from-your-repository)
+and [reviewing a PR from a coding agent](README.md#review-a-pr-from-your-coding-agent)
+in the user guide.
+
+### Add the skill to a coding agent
+
+See [coding-agent skill installation](README.md#add-the-skill-to-a-coding-agent)
+for personal/project discovery and the matching pinned user guide.
+
+### Runtime lifecycle and source capture
+
+The following commands are **billable**. `--authorize-inference` records the
+caller's explicit authorization; it is not a billing cap. Native compute avoids
+Actions usage but does not provide free Copilot inference or organization billing.
+From the repository being inspected:
+
+```powershell
+nfv-workflow local start --base dev --head HEAD `
+  --intent-file .\intent.md --model APPROVED_MODEL --authorize-inference
+```
+
+Use `--runtime docker --image nfv-local:latest` for a detached container instead
+of a detached native process. Only committed base/head trees are captured,
+not staged, unstaged or untracked changes. A PR can instead use
+`--pr https://github.com/OWNER/REPO/pull/NUMBER`, optionally with extra explicit
+intent, without a target checkout or webhook file. The read-only API freezes
+the initial base/head commits and PR description, then captures comparison
+commits and source blobs at those immutable SHAs, even if the PR later changes.
+Open (including draft) and merged PRs are supported, including fork PRs for
+manual local review. Closed-unmerged PRs and non-`github.com` hosts fail
+explicitly. The installed Actions workflow's fork/admission policy is unchanged.
+`--event .\event.json` remains available for a saved PR event; choose only one
+PR input or local base/head. Collection is inspection-only; no subject
+dependencies, hooks, diff drivers, imports or tests are executed.
+`--context-manifest` can name bounded additional paths/symbols recaptured from
+the same immutable snapshot.
+
+`start` returns JSON with a run ID, directory and log path. The default output
+root is `.nfv-work\runs` under the invoking directory. Use the same directory
+on later calls, or set `--runs-dir ABSOLUTE_PATH` before each subcommand:
+
+```powershell
+nfv-workflow local status RUN_ID
+nfv-workflow local result RUN_ID
+nfv-workflow local cancel RUN_ID
+```
+
+Workers continue after the conversation closes while the machine/runtime stays
+running. `status` reports phases and failure diagnostics; `worker.log` includes
+per-property progress. `result` requires a completed error-free report and
+returns `evidence\comment.md`, generated by the PR's whole-property renderer
+with local source/evidence references. It is not manually edited or published.
+Input bundles are hash-bound; container input/config mounts are read-only.
+Native evidence checkpoints remain incremental and writable.
+
+Cancellation kills only the recorded worker process tree or its identified
+container and preserves interrupted evidence. Native PID reuse is checked
+against process creation time. An unexpected exit is failed, not completed.
+The default wall-clock limit is six hours; `--timeout-seconds` sets an explicitly
+authorized run budget. Repair limits are at most six syntax and ten proof
+rounds; verifier/property timeouts are configurable. There is no automatic
+resume or notification integration. Retained containers and run directories
+are not deleted automatically; stop/retrieve first and remove only the
+specific finished run/container you intend to clean up.
+
+### Local nfv-micro-bench
+
+Use the frozen dataset from the trusted NFV revision and its exact release SHA:
+
+```powershell
+nfv-workflow local start --benchmark --backend dafny `
+  --dataset TRUSTED_NFV_CHECKOUT\paper\data\nl2post_safe.json `
+  --release-sha TRUSTED_NFV_SHA --entries 5 `
+  --model APPROVED_MODEL --authorize-inference
+```
+
+Five random entries are the default pilot; `--entries 206` requests a full sweep
+and needs explicit approval and an appropriate wall-clock budget. Local shards
+run sequentially by default; `--concurrency 8` permits up to eight simultaneous
+shards inside the same container (or native worker). Each shard runs its cases
+sequentially in a separate process, isolating model sessions, environment and
+evidence. Concurrency accepts 1 through 8 and applies only to benchmarks; agree
+on the concurrency before starting billable inference. It can reduce wall-clock
+time but increases simultaneous memory/CPU use and may encounter inference rate
+limits. Fatal shard failures stop the other active shards without retrying.
+Per-shard logs are in `benchmark-evidence\SHARD\worker.log`; status records
+the active shards and completed-shard count. The wall-clock deadline and
+cancellation cover the entire worker process tree. All shards use
+the nightly benchmark's label-blinded supplied
+properties, native acceptance revalidation and scoring. Labels are excluded
+from model requests. This is the PR-review benchmark, not the paper runner;
+context collection, minimization and optional fix follow-ups remain disabled.
+Recognized internal Dafny/Boogie argument, invalid-operation and null-reference
+exceptions are isolated to the current property: the entry records a
+model-validation failure and an abstention with `failure_kind: verifier_crash`,
+then the sweep continues without retrying that entry. Native diagnostics are
+retained and summaries show the crash count. These are not proofs or refutations.
+Missing tools, invalid invocation, inference/authentication failures and other
+recognized infrastructure failures are recorded separately from model outcomes
+and do not prevent later benchmark entries from running. Complete sweeps with
+infrastructure failures remain visibly degraded, not successful formal verdicts.
+Invalid configuration, checkpoint I/O failures and corrupt evidence still stop
+the worker and retain a partial summary when it can be validated.
+Use `--backend dafny` or `--backend lean` for the corresponding native reviewer
+and acceptance checks. Both verifier toolchains are packaged in the image.
+The manifest freezes the backend, budgets and inference settings; workers and
+summary validation reject mismatched evidence. CBMC remains paper-only.
+
+The final output is `summary\report.md`, `summary\summary.json` and
+`benchmark-evidence\` with the native models/checkpoints. Errors retain a partial
+summary when native evidence can be validated. Interrupted/cancelled runs
+cannot be returned as completed results. Proxy AI-credit accounting is not
+available locally. Reports separately sum per-response SDK credit usage when
+every recorded response supplies it, accepting integer or floating-point
+nano-credit values. Missing or invalid values remain unavailable, not zero.
+Recorded model usage is not an invoice or a monetary cap.
+No GitHub publication or nightly dashboard update occurs.
+
+An NFV checkout is not required: ask the setup agent to download the unchanged
+`paper/data/nl2post_safe.json` from the approved NFV SHA through GitHub's
+read-only contents API into `~/.local/share/nfv/APPROVED_NFV_SHA/dataset.json`.
+The dependency image deliberately excludes this dataset. For Docker, add
+`--runtime docker --image nfv-local:APPROVED_NFV_SHA` and use that downloaded
+file for `--dataset`, with the same approved SHA for `--release-sha`.
+Ask the skill to prepare a five-entry pilot, confirm the model and billing
+account, and obtain explicit inference authorization before starting.
 ## Core-runner experiments
 
 The research runner is separate from the PR-reviewer engine. For either backend,

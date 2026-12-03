@@ -424,6 +424,23 @@ class GeneralTests(unittest.TestCase):
         self.assertIn("Unrecognized command or argument", report["errors"][0])
         self.assertEqual(len(chat.prompts), 1)
 
+    def test_systemic_and_unrecognized_verifier_exceptions_remain_infrastructure_failures(self):
+        for diagnostic in (
+                "Unhandled exception. System.OutOfMemoryException: Microsoft.Dafny.Verifier",
+                "Unhandled exception. System.IO.IOException: Microsoft.Boogie.Engine",
+                "Unhandled exception. System.ArgumentException: broken launcher configuration"):
+            with self.subTest(diagnostic=diagnostic):
+                bundle, claim, translation = fixture()
+                class Broken(FailingVerifier):
+                    def resolve(self, source, directory):
+                        return {"outcome": "tool_error", "stderr": diagnostic}
+                report = self.execute(bundle, claim, Chat([translation]), verifier=Broken())
+                self.assertTrue(report["completed"])
+                self.assertTrue(report["errors"])
+                self.assertEqual(report["properties"], [])
+                self.assertEqual(len(report["infrastructure_failures"]), 1)
+                self.assertNotIn("failure_kind", report["infrastructure_failures"][0])
+
     def test_infrastructure_failure_does_not_skip_later_properties(self):
         from unittest.mock import AsyncMock
         from nfv_workflow.outcomes import InferenceFailure, ResourcesExhausted

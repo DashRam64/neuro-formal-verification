@@ -678,6 +678,63 @@ class BenchmarkTests(unittest.TestCase):
         with self.assertRaisesRegex(Abstain, "report changed"):
             benchmark.summarize(self.prepared, self.evidence, self.directory / "tampered")
 
+    def test_internal_verifier_crash_abstains_and_runs_next_case_without_retry(self):
+        case, native, _ = self.native_report()
+        translation = copy.deepcopy(native["findings"][0]["translation"])
+        later = {**case, "id": case["id"][:-1] + ("0" if case["id"][-1] != "0" else "1")}
+        payload = self.directory / "two-cases.json"
+        cli.save(payload, {"run": self.run_info, "shard": 0, "cases": [case, later]})
+        diagnostic = ("Unhandled exception. System.ArgumentException: Boogie program had 3 resolution errors:\n"
+                      "Microsoft.Dafny.SourceOrigin: undeclared identifier: _t#0#8")
+        class CrashedVerifier(ProofVerifier):
+            def resolve(self, source, directory):
+                return {"outcome": "tool_error", "exit_code": -6, "stderr": diagnostic}
+        chats = [Chat([translation]), Chat([{"abstain": "Next case reached translation"}])]
+        async def offline_provider(bundle, proposals, directory, model, limits, **kwargs):
+            return await run(bundle, proposals, directory, chats.pop(0), limits, CrashedVerifier())
+        output = self.directory / "worker"
+        with patch.dict(os.environ, self.environment, clear=True), \
+                patch.object(cli, "run_general", side_effect=offline_provider) as provider, \
+                redirect_stdout(io.StringIO()):
+            result = benchmark.run_cases(payload, output)
+        self.assertTrue(result["completed"])
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(provider.call_count, 2)
+        self.assertEqual([row["prediction"] for row in result["rows"]], ["abstain", "abstain"])
+        self.assertEqual(result["rows"][0]["failure_kind"], "verifier_crash")
+        self.assertIn("_t#0#8", result["rows"][0]["diagnostic"])
+        report = cli.load(output / case["id"] / "report.json")
+        self.assertTrue(report["completed"])
+        self.assertEqual(report["errors"], [])
+        self.assertEqual(report["findings"], [])
+        self.assertEqual(report["verified"], [])
+        self.assertEqual(report["failures"][0]["failure_kind"], "verifier_crash")
+
+    def test_full_sweep_retains_verifier_crash_as_visible_abstention(self):
+        for shard in range(self.run_info["shards"]):
+            self.write_shard(shard)
+        checkpoint = self.evidence / "shard-0" / "results.json"
+        result = cli.load(checkpoint)
+        row = result["rows"][0]
+        diagnostic = "Dafny internal verifier crash: retained details"
+        row.update(failure_kind="verifier_crash", diagnostic=diagnostic)
+        path = checkpoint.parent / row["id"] / "report.json"
+        report = cli.load(path)
+        report["properties"][0].update(failure_kind="verifier_crash", diagnostic=diagnostic)
+        report["failures"][0].update(failure_kind="verifier_crash", diagnostic=diagnostic)
+        cli.save(path, report)
+        cli.save(checkpoint, result)
+        summary = benchmark.summarize(self.prepared, self.evidence, self.directory / "summary")
+        self.assertTrue(summary["completed"])
+        self.assertEqual(summary["evaluated"], 206)
+        self.assertEqual(summary["predictions"]["abstain"], 206)
+        self.assertEqual(summary["decisive"], 0)
+        self.assertIn("Isolated verifier crashes: 1", benchmark.render(summary))
+        row["diagnostic"] = "changed diagnostic"
+        cli.save(checkpoint, result)
+        with self.assertRaisesRegex(Abstain, "native diagnostics"):
+            benchmark.summarize(self.prepared, self.evidence, self.directory / "tampered")
+
     @unittest.skipUnless(shutil.which("dafny"), "Requires real Dafny")
     def test_worker_malformed_proof_repair_abstains_and_runs_next_case(self):
         case, native, _ = self.native_report()
@@ -915,6 +972,24 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(summary["recorded_usage"]["api_calls"], 1)
         self.assertIsNone(summary["recorded_usage"]["nano_aiu"])
         self.assertIn("nano_aiu=unavailable", benchmark.render(summary))
+
+    def test_local_sdk_credits_accept_float_nano_units_and_require_every_response(self):
+        directory = self.write_shard(0)
+        key = cli.load(directory / "results.json")["rows"][0]["id"]
+        transcript = directory / key / "model-transcript.json"
+        cli.save(transcript, [{"api_calls": 1, "nano_aiu": 1250000000.5},
+                              {"api_calls": 1, "nano_aiu": 2500000000}])
+        summary = benchmark.summarize(self.prepared, self.evidence, self.directory / "stats")
+        self.assertEqual(summary["recorded_usage"]["nano_aiu"], 3750000000.5)
+        summary["run"]["execution"] = "local"
+        self.assertIn("not an invoice):** 3.75000", benchmark.render(summary))
+        for value in (None, True, -1.0, float("inf"), float("nan")):
+            with self.subTest(value=value):
+                cli.save(transcript, [{"nano_aiu": 1250000000.5}, {"nano_aiu": value}])
+                partial = benchmark.summarize(self.prepared, self.evidence, self.directory / "stats")
+                self.assertIsNone(partial["recorded_usage"]["nano_aiu"])
+                partial["run"]["execution"] = "local"
+                self.assertIn("not an invoice):** unavailable", benchmark.render(partial))
 
     def write_credit_usage(self, shard=0, inference=(1.25, 2.5), detection=(0.5,)):
         directory = self.directory / "usage" / f"{shard:08x}-usage"
