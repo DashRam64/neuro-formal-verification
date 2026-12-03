@@ -79,7 +79,7 @@ One `NFV_REVIEW_BUDGETS` repository JSON variable can set the same repair, witne
 and timeout limits for both backends and the benchmark; each run freezes its
 resolved configuration. Lean uses tactic-only proof repairs, with the separate
 input-domain/witness checks included in the corresponding stage's allowance.
-An explicitly approved higher-budget Opus/Lean benchmark can use the
+An explicitly approved higher-budget Opus or GPT-5.6 Lean benchmark can use the
 [extended profile](MAINTAINER.md#shared-budget-calibration); its result appears in
 a separate labeled bucket above the unchanged default-budget leaderboard.
 This does not change live reviewer variables or the default GPT budgets.

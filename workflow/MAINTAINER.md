@@ -275,13 +275,13 @@ separately, retain unsuccessful calls, and do not infer dollar savings from
 repair-call counts. Pilots and historical core-runner results cannot establish
 native full-run quality or change leaderboard eligibility.
 
-The separate extended Opus/Lean bucket uses this native reviewer profile:
+The separate extended-budget Lean bucket for Opus 5.5 and GPT-5.6 uses this native reviewer profile:
 
 ```json
 {"syntax_rounds":12,"proof_rounds_verif":12,"proof_rounds":12,"num_refut":1,"verifier_timeout":120,"model_timeout":1200,"entry_seconds":9000}
 ```
 
-Pass it as `review_budgets` for an explicitly approved Opus/Lean sweep.
+Pass it as `review_budgets` for an explicitly approved Opus or GPT-5.6 Lean sweep.
 The default-budget GPT and Dafny/Lean rankings remain unchanged. This profile
 approximates the larger allowances of the historical core Lean experiment;
 it does not reproduce that protocol's independent translation attempts or

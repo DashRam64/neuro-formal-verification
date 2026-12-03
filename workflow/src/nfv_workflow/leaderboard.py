@@ -20,7 +20,7 @@ from .github import Abstain, repository, sha
 
 MODELS = ("gpt-5.6-sol", "gpt-6.2-sol", "claude-opus-5.5")
 REVIEW_BUDGETS = asdict(bench.Limits(minimize_assumptions=False))
-EXTENDED_OPUS_BUDGETS = {
+EXTENDED_REVIEW_BUDGETS = {
     **REVIEW_BUDGETS, "syntax_rounds": 12, "proof_rounds_verif": 12, "proof_rounds": 12,
     "num_refut": 1, "verifier_timeout": 120, "model_timeout": 1200, "entry_seconds": 9000,
 }
@@ -130,8 +130,8 @@ def leaderboard_data(records, repo, dataset_hash):
             continue
         key = (run.get("tool", "nfv"), run.get("backend", "dafny"),
                run["model"], run["dataset_sha256"])
-        if (run["model"] == "claude-opus-5.5" and bench.run_backend(run) == "lean"
-                and eligible_budgets(run, EXTENDED_OPUS_BUDGETS)):
+        if (run["model"] in ("claude-opus-5.5", "gpt-5.6-sol") and bench.run_backend(run) == "lean"
+                and eligible_budgets(run, EXTENDED_REVIEW_BUDGETS)):
             extended.setdefault(key, record)
         if not eligible_budgets(run):
             continue
@@ -160,8 +160,8 @@ def leaderboard_data(records, repo, dataset_hash):
             "track": "native-pr-review-model-conditional",
             "backends": list(bench.BACKENDS),
             "review_budgets": REVIEW_BUDGETS,
-            "extended_opus_budgets": EXTENDED_OPUS_BUDGETS,
-            "extended_opus_lean": [public(record) for record in extended.values()],
+            "extended_review_budgets": EXTENDED_REVIEW_BUDGETS,
+            "extended_leaderboard": [public(record) for record in extended.values()],
             "selection": "Best historical completed full PR-reviewer run per tool, backend and model "
                          "with matching repair and time budgets, selected by F1.",
             "ranking": "F1 (recall = agreement; precision = decisive accuracy), then coverage, then recency.",
@@ -211,14 +211,14 @@ def render_site(data):
                           for header in headers)
                 + "</tr></thead><tbody>" + "".join(body) + "</tbody></table></div>")
 
-    extended = data.get("extended_opus_lean", [])
+    extended = data.get("extended_leaderboard", [])
     extended_board = ""
     if extended:
         extended_board = (
-            '<section id="extended-opus" class="board"><div class="board-head">'
-            '<h2>Opus / Lean &mdash; extended budget</h2>'
+            '<section id="extended-lean" class="board"><div class="board-head">'
+            '<h2>Lean &mdash; extended budget</h2>'
             '<span class="pill">Outside the default budget</span></div>'
-            '<p class="board-description">Separate higher-budget result; not ranked against the '
+            '<p class="board-description">Separate higher-budget Opus 5.5 and GPT-5.6 results; not ranked against the '
             'default-budget results below. Twelve draft repairs, twelve verification repairs, '
             'twelve refutation repairs for one witness; 120-second verifier calls, '
             '1,200-second model calls and 9,000 seconds per entry. '
@@ -347,7 +347,7 @@ missing accounting is unavailable, not zero.</p>
 {link(home + "/blob/dev/paper/DATA_PROVENANCE.md", "attribution")}.</p>
 <p>Best historical scores may come from older NFV versions. Pilots, incomplete runs and independent
 verification/refutation sweeps are excluded. Only native Dafny/Lean PR-reviewer results are ranked;
-core-runner experiments are not imported. The separate extended Opus/Lean bucket above is
+core-runner experiments are not imported. The separate extended-budget Lean bucket above is
 explicitly outside the default budget and never displaces a default-budget result.
 The matched-budget ranking requires both backends to record:
 six syntax repairs, five verification repairs, ten refutation repairs across five witness candidates,

@@ -46,14 +46,14 @@ New runs record a shared request policy of 64,000 output tokens, including
 reasoning, at medium effort through the configured Copilot provider. Requested
 headroom does not establish that different providers honor the same output limit.
 
-An **extended-budget Opus/Lean bucket** appears above the default ranking when a
+An **extended-budget Lean bucket for Opus 5.5 and GPT-5.6** appears above the default ranking when a
 completed native run matches its separately recorded profile: twelve draft
 repairs, twelve verification repairs, twelve refutation repairs for one witness,
 120 seconds per verifier call, 1,200 seconds per model call and 9,000 seconds per
-entry, with assumption minimization disabled. Its best full run is selected by
+entry, with assumption minimization disabled. Each model's best full run is selected by
 the same F1, coverage and recency rules, but never displaces a default-budget
 result. The bucket is explicitly outside the default budget; the download keeps
-it separately under `extended_opus_lean` and records `extended_opus_budgets`.
+it separately under `extended_leaderboard` and records `extended_review_budgets`.
 This is not an import of the historical core-runner experiment or a guarantee of
 equivalent modeling, proof search or cost.
 
