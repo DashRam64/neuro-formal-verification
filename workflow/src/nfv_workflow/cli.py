@@ -129,7 +129,7 @@ async def run_general(bundle, properties, output, model, limits, followup_option
     require_backend(backend)
     async with inference_chat(model, "general") as chat:
         report = await run(bundle, properties, output, chat, limits, backend=backend)
-        if backend == "dafny" and report.get("completed") is True and not report["errors"] and report["findings"]:
+        if report.get("completed") is True and not report["errors"] and report["findings"]:
             await run_followups(report, bundle, chat, output, limits, options)
         return report
 

@@ -581,7 +581,7 @@ async def run(bundle, properties, output, chat, limits=None, verifier=None, *, b
         from .chat import inference_policy
         report["inference"] = inference_policy()
     if backend == "lean":
-        report["followup_status"] = "Lean keeps all assumptions frozen; optional simplification and candidate-fix follow-ups are not supported."
+        report["followup_status"] = "Lean keeps all assumptions frozen; optional follow-ups retain separate kernel-checked evidence."
     account = getattr(chat, "account", None)
     if getattr(account, "login", None):
         report["authenticated_account"] = account.login

@@ -48,7 +48,9 @@ and repository variable `NFV_BACKEND`, using a stable release that supports it.
 Preserve the selection on upgrades. Trusted setup installs the selected pinned
 verifier. Lean uses 4.19.0 and bundled Std only, with whole-model freezing,
 kernel/axiom-checked proofs, and separate domain/witness evidence. Its assumptions
-stay frozen and optional simplification/candidate-fix follow-ups are unavailable.
+stay frozen. Both backends support separately checked simplification and
+candidate-fix follow-ups through the shared `NFV_SIMPLIFY_REFUTATIONS` and
+`NFV_CHECK_FIXES` flags; Lean uses native kernel-checked tactic proofs.
 Never silently fall back to Dafny; unsupported source semantics must fail model
 validation. No paid inference or pilot is authorized merely by choosing a backend.
 

@@ -78,8 +78,9 @@ with `gpt-5.6-sol` and 206 entries each.
   tactic-only proofs with kernel-axiom inspection. Verification also requires a
   nonempty-domain proof; refutation requires both the whole negation and a
   concrete feasible, violating witness proof. Never use Dafny surgery/repairs
-  for Lean. All Lean assumptions remain frozen; optional simplification and
-  candidate-fix follow-ups are Dafny-only.
+  for Lean. All Lean assumptions remain frozen. Both backends use the shared
+  `NFV_SIMPLIFY_REFUTATIONS` and `NFV_CHECK_FIXES` flags for optional follow-ups;
+  Lean checks separate tactic-only kernel proofs, never Dafny transformations.
   After acceptance, optional refutation follow-ups may separately prove a
   shorter display projection and an entry-body repair of the complete property.
   They never replace or split the accepted property, weaken its domain/helpers,

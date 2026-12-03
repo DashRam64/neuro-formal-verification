@@ -315,11 +315,14 @@ Lean uses pinned Lean 4.19.0 with bundled Std, never a Dafny fallback. Its whole
 model and property stay frozen while separate kernel-checked proofs establish
 verification or refutation, plus nonempty input-domain or concrete-witness checks.
 Unsupported semantics are model-validation failures, not successful abstractions.
-Lean does not run assumption minimization or the optional follow-ups below.
+Lean does not run assumption minimization.
 
-Accepted Dafny refutations additionally receive bounded, default-on shorter-property
+Accepted refutations from either backend receive bounded, default-on shorter-property
 and model-checked candidate-fix follow-ups. The trusted plugin validates these
 separately without changing whole-property acceptance or outcome counts. The
 repository variables `NFV_SIMPLIFY_REFUTATIONS` and `NFV_CHECK_FIXES` independently
-disable them when set to `false`. Source patches are suggestions, never applied,
+disable them when set to `false`, with no backend-specific flags. Lean uses
+separate tactic-only kernel/axiom checks on the frozen or entry-body-patched
+model, preserving the complete property, assumptions and helpers.
+Source patches are suggestions, never applied,
 compiled or executed, and are not source-verified fixes.
