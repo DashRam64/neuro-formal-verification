@@ -247,8 +247,6 @@ def start(args):
     if not args.benchmark and args.concurrency != 1:
         raise Abstain("--concurrency is supported only for local benchmarks")
     backend = review_backend(args.backend or os.environ.get("NFV_BACKEND", "dafny"))
-    if args.benchmark and backend != "dafny":
-        raise Abstain("The local nfv-micro-bench currently supports only --backend dafny")
     if (not args.model or args.model != args.model.strip() or len(args.model) > 200
             or any(ord(c) < 32 for c in args.model)):
         raise Abstain("Specify the authorized model")
@@ -316,7 +314,8 @@ def start(args):
     try:
         if args.benchmark:
             prepare(args.dataset, directory / "prepared", args.release_sha, args.model,
-                    args.repository, time.time_ns(), 1, limits, count=args.entries, execution="local")
+                    args.repository, time.time_ns(), 1, limits, count=args.entries,
+                    execution="local", backend=backend)
         else:
             save(directory / "inputs" / "bundle.json", bundle)
             config["bundle_sha256"] = hashlib.sha256(
@@ -482,12 +481,11 @@ def execute(directory, config):
         audit(evidence / "proposals.json", limits,
               Options(config["simplify_refutations"], config["check_fixes"]), local=True, **options)
     elif config["kind"] == "benchmark":
-        if backend != "dafny":
-            raise Abstain("The local nfv-micro-bench currently supports only --backend dafny")
-        from .benchmark import prepared_cases, run_cases, summarize
+        from .benchmark import prepared_cases, run_backend, run_cases, summarize
         manifest, _ = prepared_cases(directory / "prepared")
         if (manifest["run"].get("execution") != "local" or manifest["run"]["model"] != config["model"]
-                or manifest["run"]["limits"] != config["limits"]):
+                or manifest["run"]["limits"] != config["limits"]
+                or run_backend(manifest["run"]) != backend):
             raise Abstain("Local benchmark configuration changed after preparation")
         concurrency = config.get("concurrency", 1)
         if type(concurrency) is not int or not 1 <= concurrency <= 8:
@@ -508,17 +506,18 @@ def execute(directory, config):
 
 
 def benchmark_shard(directory, shard):
-    from .benchmark import run_cases
+    from .benchmark import run_backend, run_cases
 
     config = load(directory / "run.json")
-    if config["kind"] != "benchmark" or config.get("backend", "dafny") != "dafny" or shard < 0:
+    backend = review_backend(config.get("backend", "dafny"))
+    if config["kind"] != "benchmark" or shard < 0:
         raise Abstain("Invalid local benchmark shard")
     payload = directory / "prepared" / "shards" / f"{shard}.json"
     run = load(payload)["run"]
     if (run.get("execution") != "local" or run["model"] != config["model"]
-            or run["limits"] != config["limits"]):
+            or run["limits"] != config["limits"] or run_backend(run) != backend):
         raise Abstain("Local benchmark configuration changed after preparation")
-    os.environ.update(NFV_BACKEND="dafny", NFV_MODEL=config["model"])
+    os.environ.update(NFV_BACKEND=backend, NFV_MODEL=config["model"])
     run_cases(payload, directory / "benchmark-evidence" / str(shard))
 
 

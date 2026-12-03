@@ -21,8 +21,10 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import hashlib
 import json
 import re
+import textwrap
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -192,13 +194,18 @@ def render_system(backend) -> str:
                      ("{fence}", backend.lang),
                      ("{c}", backend.comment)):
         out = out.replace(key, val)
+    if backend.lang == "lean":
+        out = out.replace(
+            "loops stay loops, branches stay branches, early\n  returns stay early returns.",
+            "loops become recursive state transitions, branches stay branches,\n"
+            "  early returns preserve their control flow.")
     return out
 
 
 # Keyed on backend.lang, NOT backend.name: keying on the arm name meant every
 # new arm had to be registered here too, and forgetting silently turned into
 # `translation error: KeyError` for the whole run (caught on dafny-theory-total).
-_LANG_NAME = {"dafny": "Dafny", "c": "C"}
+_LANG_NAME = {"dafny": "Dafny", "c": "C", "lean": "Lean 4"}
 
 
 def target_name(backend) -> str:
@@ -233,11 +240,12 @@ def number_source(source: str) -> str:
     return "\n".join(f"{i:>{width}}: {ln}" for i, ln in enumerate(lines, 1))
 
 
-def extract_code(text: str) -> str | None:
+def extract_code(text: str, *, dedent: bool = False) -> str | None:
     """The largest fenced block, or plausible bare output if the fence was skipped."""
     blocks = _FENCE.findall(text)
     if blocks:
-        return max(blocks, key=len).strip() + "\n"
+        block = max(blocks, key=len)
+        return (textwrap.dedent(block) if dedent else block).strip() + "\n"
     # Model ignored the fence instruction but emitted plausible target code.
     if re.search(r"^\s*(method|function|lemma|predicate|procedure|\(define-fun|\(declare-)",
                  text, re.MULTILINE):
@@ -322,17 +330,34 @@ async def translate(
         # type-checker is a blocking subprocess and would otherwise stall every
         # other entry running on this loop.
         tc = await asyncio.to_thread(bk.type_check, model_text)
+        if bk.lang == "lean" and tc.outcome is dafny.Outcome.TOOL_ERROR:
+            raise RuntimeError("Lean type checker failed: " + (tc.stderr or "; ".join(tc.errors)))
         if tc.outcome is dafny.Outcome.VERIFIED:
+            if bk.lang == "lean" and round_i < max_rounds:
+                prov = provenance.check(
+                    model_text, source, source_name=source_path.name, comment=bk.comment)
+                integ = bk.integrity_check(model_text, entry["entry_point"])
+                issues = list(prov.violations) + list(integ.violations)
+                if issues:
+                    user = prompt + "\n\n" + REPAIR_TEMPLATE.format(
+                        diagnostics="\n".join(issues)[:4000],
+                        model=model_text, fence=bk.lang)
+                    continue
             break
         if round_i == max_rounds:
             return TranslationResult(False, model_text, round_i,
                                      f"type check failed after {max_rounds} rounds",
                                      transcript=transcript)
 
-        diagnostics = ((tc.stdout or "") + (tc.stderr or "")).strip() or "unknown type error"
+        diagnostics = ((tc.stdout or "") + (tc.stderr or "")).strip()
+        if bk.lang == "lean" and tc.errors:
+            diagnostics = "\n".join(tc.errors)
+        diagnostics = diagnostics or "unknown type error"
         system = system_prompt
         user = REPAIR_TEMPLATE.format(diagnostics=diagnostics[:4000], model=model_text,
                                       fence=bk.lang)
+        if bk.lang == "lean":
+            user = prompt + "\n\n" + user
     else:  # pragma: no cover - loop always breaks or returns
         return TranslationResult(False, model_text, max_rounds, "exhausted rounds",
                                  transcript=transcript)
@@ -368,7 +393,9 @@ async def translate(
 
     return TranslationResult(
         True, model_text, round_i, "ok",
-        freeze_hash=integrity.freeze_hash(model_text, bk.comment),
+        freeze_hash=(hashlib.sha256(model_text.encode("utf-8")).hexdigest()
+                     if bk.lang == "lean"
+                     else integrity.freeze_hash(model_text, bk.comment)),
         provenance_issues=list(prov.violations),
         integrity_issues=list(integ.violations) + theory_issues,
         synth_lines=prov.synth_count, transcript=transcript,

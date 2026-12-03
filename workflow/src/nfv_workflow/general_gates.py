@@ -154,6 +154,13 @@ def validate_translation(translation, claim, bundle, model=None):
         declared.append(normalized(assumption["clause"]))
     if len(set(declared)) != len(declared) or clauses(model, entry, "requires") != declared:
         raise Abstain("Entry conditions differ from recorded condition metadata")
+    return validate_metadata(translation, claim, bundle, model)
+
+
+def validate_metadata(translation, claim, bundle, model, *, src=SRC, synth=SYNTH,
+                      synth_code=SYNTH_CODE, comment="//", helper_names=None):
+    """Shared captured-source provenance and presentation gates, not a semantic proof."""
+    entry = translation["entry_point"]
     first, last = translation["source_span"]
     if type(first) is not int or type(last) is not int or first > last or last - first > 1000:
         raise Abstain("Invalid source span")
@@ -168,33 +175,33 @@ def validate_translation(translation, claim, bundle, model=None):
     for number, line in enumerate(model.splitlines(), 1):
         if not line.strip():
             continue
-        src, synth = SRC.fullmatch(line), SYNTH.fullmatch(line)
-        if src:
+        source_tag, synthetic_tag = src.fullmatch(line), synth.fullmatch(line)
+        if source_tag:
             if previous and previous[0][0] == "synth":
                 problems.append(f"Line {number}: Source tag cannot replace a pending synthetic annotation")
                 previous = []
-            path, origin, excerpt = src[1], int(src[2]), src[3]
+            path, origin, excerpt = source_tag[1], int(source_tag[2]), source_tag[3]
             if anchor(bundle, path, origin).strip() != excerpt.strip():
                 raise Abstain("Fabricated source provenance excerpt")
             if path not in translation["required_context"]:
                 raise Abstain("Provenance uses undeclared context")
             previous.append(("source", path, origin, excerpt))
             continue
-        if synth:
+        if synthetic_tag:
             if previous:
                 problems.append(f"Line {number}: Synthetic tag cannot discard pending source provenance")
             previous = [("synth",)]
             continue
-        if line.lstrip().startswith("//"):
+        if line.lstrip().startswith(comment):
             if previous:
                 problems.append(f"Line {number}: Comment interrupts pending source provenance")
                 previous = []
             continue
         if not previous:
-            problems.append(f"Untagged Dafny line {number}: {line.strip()[:160]}")
+            problems.append(f"Untagged model line {number}: {line.strip()[:160]}")
             continue
         if previous[0][0] == "synth":
-            if not SYNTH_CODE.fullmatch(line.strip()):
+            if not synth_code.fullmatch(line.strip()):
                 problems.append(f"Line {number}: Computation cannot hide behind a synthetic annotation tag: "
                                 f"{line.strip()[:160]}")
         else:
@@ -220,7 +227,9 @@ def validate_translation(translation, claim, bundle, model=None):
     environment = translation.get("environment", [])
     if len(environment) > 30:
         raise Abstain("Environment context budget exceeded")
-    declared_helpers = set(re.findall(r"(?m)^\s*(?:ghost\s+)?(?:method|function|predicate|lemma)\s+(\w+)\s*\(", clean_code(model))) - {entry}
+    declared_helpers = (set(re.findall(
+        r"(?m)^\s*(?:ghost\s+)?(?:method|function|predicate|lemma)\s+(\w+)\s*\(",
+        clean_code(model))) - {entry}) if helper_names is None else helper_names
     described_helpers = set()
     for item in environment:
         if item.get("kind") not in ("inferred", "source-derived") or not item.get("description"):

@@ -1188,6 +1188,31 @@ class TemplateTests(unittest.TestCase):
     def lock(self):
         return (self.template / "nfv-pr-review.lock.yml").read_text(encoding="utf-8")
 
+    def test_manual_lean_benchmark_never_runs_on_prs_or_nightly_events(self):
+        source = (self.template / "nfv-lean-bench.yml").read_text(encoding="utf-8")
+        triggers = source.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
+        self.assertEqual(re.findall(r"(?m)^  (\w+):$", triggers), ["workflow_dispatch"])
+        self.assertIn("contents: read", source)
+        self.assertIn("copilot-requests: none", source)
+        self.assertNotRegex(source, r"(?m)^\s+[\w-]+:\s*write\s*$")
+        self.assertIn("ref: ${{ github.sha }}", source)
+        self.assertIn("persist-credentials: false", source)
+        self.assertIn("nfv.lean_benchmark evaluate", source)
+        self.assertIn('default: "claude-opus-5.5"', source)
+        self.assertIn("NFV_MODEL: ${{ inputs.model }}", source)
+        self.assertIn('--profile "$NFV_PROFILE"', source)
+        self.assertIn("Both verifies first, then refutes using the same frozen model", source)
+        self.assertIn("NFV_PHASE: ${{ inputs.phase }}", source)
+        self.assertNotIn('["unbounded","refute"]', source)
+        self.assertIn("COPILOT_GITHUB_TOKEN is required", source)
+        self.assertIn("NFV_EXPECTED_LOGIN", source)
+        self.assertIn("2>&1 | tee", source)
+        self.assertIn("set -euo pipefail", source)
+        self.assertIn("--succeeded \"$EVALUATION_SUCCEEDED\"", source)
+        self.assertIn("if: always() && steps.prepare.outcome == 'success'", source)
+        self.assertIn("include-hidden-files: true", source)
+        self.assertNotIn("continue-on-error", source)
+
     def test_public_release_checkout_needs_no_release_secret(self):
         for name, count in (("nfv-pr-review", 2), ("nfv-source-context", 1)):
             for suffix in (".md", ".lock.yml"):
@@ -1590,6 +1615,22 @@ class TemplateTests(unittest.TestCase):
         self.assertIn('echo "NFV_DAFNY_PATH=$dafny_dir/dafny" >> "$GITHUB_ENV"', source)
         self.assertNotIn("setup-dafny-action", source)
 
+    def test_review_backend_selects_pinned_toolchain_before_inference(self):
+        source, lock = self.source(), self.lock()
+        for value in (source, lock.replace('\\"', '"')):
+            self.assertIn("vars.NFV_BACKEND", value)
+            self.assertIn("NFV_BACKEND must be dafny or lean", value)
+            self.assertIn("lean-4.19.0-linux.tar.zst", value)
+            self.assertIn("6fe3ce97a58f44e2b3567d455b994eacec5bfe9ae7774f2a573444480ba813fe", value)
+            self.assertIn('echo "NFV_LEAN_PATH=$lean_dir/bin/lean" >> "$GITHUB_ENV"', value)
+            self.assertIn('echo "NFV_BACKEND=$NFV_BACKEND" >> "$GITHUB_ENV"', value)
+        self.assertIn("if: vars.NFV_BACKEND == '' || vars.NFV_BACKEND == 'dafny'", source)
+        self.assertIn("if: vars.NFV_BACKEND == 'lean'", source)
+        self.assertLess(source.index("Validate backend before admission"), source.index("Reserve the PR's"))
+        self.assertLess(source.index("Install pinned Lean"), source.index("Install trusted plugin"))
+        self.assertNotIn("vars.NFV_BACKEND", (self.template / "nfv-micro-bench-worker.md").read_text(
+            encoding="utf-8"))
+
     def test_separate_source_only_session_precedes_analysis(self):
         source, lock = self.source(), self.lock()
         worker = (self.template / "nfv-source-context.md").read_text(encoding="utf-8")
@@ -1764,7 +1805,7 @@ class AuditTests(ScratchTest):
                     patch("nfv_workflow.cli.run_general", new=AsyncMock(side_effect=failed)), \
                     patch("nfv_workflow.publish.comment") as render_comment:
                 with self.assertRaisesRegex(Abstain, "NFV audit incomplete"):
-                    audit(proposals, (6, 10, 60))
+                    audit(proposals, (6, 2, 60))
             render_comment.assert_not_called()
             self.assertEqual(json.loads((out / "report.json").read_text()), report)
             self.assertFalse((out / "comment.md").exists())
@@ -1781,14 +1822,14 @@ class AuditTests(ScratchTest):
         with patch.dict(os.environ, {"NFV_BUNDLE": str(captured), "NFV_OUT": str(out)}), \
                 patch("nfv_workflow.cli.run_general", side_effect=TimeoutError("client startup")):
             with self.assertRaises(TimeoutError):
-                audit(proposals, (6, 10, 60))
+                audit(proposals, (6, 2, 60))
         self.assertTrue(all(not (out / name).exists() for name in names))
 
     def test_requires_trusted_bundle(self):
         (self.directory / "p.json").write_text("[]")
         with patch.dict(os.environ, {"NFV_BUNDLE": "", "NFV_OUT": str(self.directory / "out")}):
             with self.assertRaises(Abstain):
-                audit(self.directory / "p.json", (6, 10, 60))
+                audit(self.directory / "p.json", (6, 2, 60))
 
     def test_no_properties_writes_no_review(self):
         (self.directory / "p.json").write_text("[]")
@@ -1796,7 +1837,7 @@ class AuditTests(ScratchTest):
         out = self.directory / "out"
         with patch.dict(os.environ, {"NFV_BUNDLE": str(self.directory / "b.json"), "NFV_OUT": str(out),
                                      "GITHUB_REPOSITORY": "owner/project", "GITHUB_RUN_ID": "1"}):
-            summary = audit(self.directory / "p.json", (6, 10, 60))
+            summary = audit(self.directory / "p.json", (6, 2, 60))
         self.assertEqual(summary["findings"], 0)
         body = Path(summary["comment"]).read_text(encoding="utf-8")
         self.assertIn("0 refuted, 0 verified", body)
@@ -1840,26 +1881,46 @@ class AuditTests(ScratchTest):
         with patch.dict(os.environ, {"NFV_BUNDLE": str(self.directory / "b.json"),
                                      "NFV_OUT": str(self.directory / "out")}):
             with self.assertRaises(Abstain):
-                audit(self.directory / "p.json", (6, 10, 60))
+                audit(self.directory / "p.json", (6, 2, 60))
 
     def test_budget_comes_from_trusted_environment(self):
         from nfv_workflow.general import Limits
         self.assertEqual(audit_limits({}), Limits())
         self.assertEqual(audit_limits({"NFV_SYNTAX_ROUNDS": "", "NFV_PROOF_ROUNDS": " "}), Limits())
         limits = audit_limits({"NFV_SYNTAX_ROUNDS": "10", "NFV_PROOF_ROUNDS": "20",
+                               "NFV_PROOF_ROUNDS_VERIF": "7", "NFV_NUM_REFUT": "3",
                                "NFV_VERIFIER_TIMEOUT": "120", "NFV_PROPERTY_SECONDS": "2700"})
         self.assertEqual((limits.syntax_rounds, limits.proof_rounds, limits.verifier_timeout,
-                          limits.entry_seconds, limits.model_timeout), (10, 20, 120, 2700, 240))
+                          limits.entry_seconds, limits.model_timeout, limits.proof_rounds_verif,
+                          limits.num_refut), (10, 20, 120, 2700, 240, 7, 3))
         for bad in ({"NFV_PROOF_ROUNDS": "31"}, {"NFV_SYNTAX_ROUNDS": "-1"},
+                    {"NFV_PROOF_ROUNDS_VERIF": "31"}, {"NFV_NUM_REFUT": "0"},
+                    {"NFV_NUM_REFUT": "31"}, {"NFV_PROOF_ROUNDS_VERIF": "-1"},
                     {"NFV_VERIFIER_TIMEOUT": "0"}, {"NFV_PROPERTY_SECONDS": "1e3"}):
             with self.assertRaises(Abstain):
                 audit_limits(bad)
 
     def test_workflow_exports_budget_variables(self):
         text = (Path(__file__).parents[2] / ".github" / "workflows" / "nfv-pr-review.md").read_text(encoding="utf-8")
-        for name in ("NFV_SYNTAX_ROUNDS", "NFV_PROOF_ROUNDS", "NFV_VERIFIER_TIMEOUT", "NFV_PROPERTY_SECONDS"):
+        for name in ("NFV_SYNTAX_ROUNDS", "NFV_PROOF_ROUNDS", "NFV_PROOF_ROUNDS_VERIF",
+                     "NFV_NUM_REFUT", "NFV_VERIFIER_TIMEOUT", "NFV_PROPERTY_SECONDS",
+                     "NFV_MODEL_TIMEOUT", "NFV_REVIEW_BUDGETS"):
             self.assertIn(f"{name}: ${{{{ vars.{name} }}}}", text)
             self.assertIn(f'echo "{name}=${name}"', text)
+
+    def test_central_budget_json_overrides_legacy_variables_and_rejects_bad_settings(self):
+        from nfv_workflow.general import Limits
+        limits = audit_limits({"NFV_REVIEW_BUDGETS": json.dumps({
+            "proof_rounds": 11, "proof_rounds_verif": 7, "num_refut": 3, "model_timeout": 300}),
+            "NFV_PROOF_ROUNDS": "2"})
+        self.assertEqual((limits.proof_rounds, limits.proof_rounds_verif, limits.num_refut,
+                          limits.model_timeout), (11, 7, 3, 300))
+        self.assertEqual(audit_limits({"NFV_REVIEW_BUDGETS": "{}"}), Limits())
+        for value in ("invalid", "[]", "null", '{"backend":"lean"}', '{"proof_rounds":true}',
+                      '{"proof_rounds":2.5}', '{"proof_rounds":31}', '{"num_refut":0}',
+                      '{"verifier_timeout":0}', '{"minimize_assumptions":false}'):
+            with self.subTest(value=value), self.assertRaises(Abstain):
+                audit_limits({"NFV_REVIEW_BUDGETS": value})
 
     def test_workflow_exports_independent_default_on_followup_flags(self):
         text = (Path(__file__).parents[2] / ".github" / "workflows" / "nfv-pr-review.md").read_text(encoding="utf-8")

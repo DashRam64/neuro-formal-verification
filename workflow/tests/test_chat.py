@@ -7,10 +7,54 @@ import io
 import os
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 
 class WorkflowChatTests(unittest.TestCase):
+    def test_transient_service_error_retries_without_changing_the_request(self):
+        from nfv.shared.copilot_client import LLMResponse, usage_scope
+        from nfv_workflow.chat import WorkflowChat
+        chat = WorkflowChat(model="test-model")
+        chat._client = object()
+        error = RuntimeError("CAPIError: 503 Service unavailable")
+        response = LLMResponse(text="checked response", model="test-model", elapsed_s=1)
+        with patch.object(chat, "_ask_once", new=AsyncMock(side_effect=[error, response])) as ask, \
+                patch("asyncio.sleep", new=AsyncMock()) as sleep, usage_scope() as usage:
+            self.assertIs(asyncio.run(chat.ask("system", "property", timeout=240)), response)
+        self.assertEqual(ask.await_args_list, [
+            call("system", "property", 240),
+            call("system", "property", 240)])
+        sleep.assert_awaited_once_with(2)
+        self.assertEqual(chat.usage.transport_retries, 1)
+        self.assertEqual(usage.transport_retries, 1)
+
+    def test_empty_provider_response_fails_without_automatic_paid_retries(self):
+        from nfv_workflow.chat import WorkflowChat
+        from nfv_workflow.outcomes import InferenceFailure
+        chat = WorkflowChat(model="test-model")
+        chat._client = object()
+        error = RuntimeError(
+            "Session error: No response was returned. Send your message again to retry.")
+        with patch.object(chat, "_ask_once", new=AsyncMock(side_effect=error)) as ask, \
+                patch("asyncio.sleep", new=AsyncMock()) as sleep:
+            with self.assertRaisesRegex(InferenceFailure, "No response was returned"):
+                asyncio.run(chat.ask("system", "property"))
+        ask.assert_awaited_once()
+        sleep.assert_not_awaited()
+        self.assertEqual(chat.usage.transport_retries, 0)
+
+    def test_blank_success_response_is_an_infrastructure_failure(self):
+        from nfv.shared.copilot_client import LLMResponse
+        from nfv_workflow.chat import WorkflowChat
+        from nfv_workflow.outcomes import InferenceFailure
+        chat = WorkflowChat(model="test-model")
+        chat._client = object()
+        with patch.object(chat, "_ask_once", new=AsyncMock(
+                return_value=LLMResponse(text=" \n ", model="test-model", elapsed_s=1))) as ask:
+            with self.assertRaisesRegex(InferenceFailure, "empty response"):
+                asyncio.run(chat.ask("system", "property"))
+        ask.assert_awaited_once()
+
     def test_provider_errors_fail_infrastructure_without_retrying_a_denial(self):
         from nfv_workflow.chat import WorkflowChat
         from nfv_workflow.outcomes import InferenceFailure
@@ -141,6 +185,8 @@ class WorkflowChatTests(unittest.TestCase):
         for request in requests:
             self.assertEqual(request["system_message"]["mode"], "replace")
             self.assertEqual(request["available_tools"], [])
-            self.assertEqual(request["provider"], provider)
+            self.assertEqual(request["provider"], {**provider, "max_output_tokens": 64000})
+            self.assertEqual(request["reasoning_effort"], "medium")
+            self.assertEqual(request["model_capabilities"].limits.max_output_tokens, 64000)
         client.get_auth_status.assert_not_called()
         client.list_models.assert_not_called()

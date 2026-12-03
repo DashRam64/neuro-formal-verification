@@ -14,7 +14,7 @@ from nfv_workflow.github import Abstain
 from nfv_workflow.source_context import (CONTEXT_BYTES, REQUEST_BYTES, Function,
                                          caller_first, check_request, diagnostics,
                                          function_catalog, functions, mask, root_levels, scoped_context, size)
-from test_general import Chat, FailingVerifier, SOURCES, fixture
+from test_general import Chat, FailingVerifier, SOURCES, fixture, refutation_limits
 
 
 class SourceContextTests(unittest.TestCase):
@@ -291,6 +291,7 @@ class RequestIntegrationTests(unittest.TestCase):
             pass
 
     def execute(self, bundle, claim, chat, verifier, **kwargs):
+        kwargs.setdefault("limits", refutation_limits())
         return asyncio.run(run(bundle, [claim], self.directory, chat, verifier=verifier, **kwargs))
 
     def test_caller_property_runs_first_without_changing_its_entry_or_callee_claim(self):
@@ -347,14 +348,14 @@ class RequestIntegrationTests(unittest.TestCase):
                         "stdout": "x" * 150000, "stderr": ""}
 
         chat = Chat([translation, {"model": translation["model"]}])
-        report = self.execute(bundle, claim, chat, VerboseVerifier(), limits=Limits(syntax_rounds=1))
+        report = self.execute(bundle, claim, chat, VerboseVerifier(), limits=refutation_limits(syntax_rounds=1))
         self.assertIn("Type checking failed", report["failures"][0]["diagnostic"])
         syntax_payload = json.loads(chat.prompts[1])
 
         verifier = VerboseVerifier()
         verifier.resolve = FailingVerifier().resolve
         chat = Chat([translation, {"annotations": []}])
-        report = self.execute(bundle, claim, chat, verifier, limits=Limits(proof_rounds=1))
+        report = self.execute(bundle, claim, chat, verifier, limits=refutation_limits(proof_rounds=1))
         self.assertIn("Neither verification nor refutation succeeded", report["failures"][0]["diagnostic"])
         proof_payload = json.loads(chat.prompts[1])
 

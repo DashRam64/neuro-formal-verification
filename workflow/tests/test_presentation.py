@@ -12,7 +12,7 @@ import unittest
 import uuid
 from unittest.mock import patch
 
-from test_general import Chat, FailingVerifier, fixture
+from test_general import Chat, FailingVerifier, fixture, refutation_limits
 from nfv_workflow import cli
 from nfv_workflow.general import Limits, run
 from nfv_workflow.github import Abstain
@@ -59,7 +59,7 @@ class PresentationTests(unittest.TestCase):
     def report(self, translation=None):
         verifier = AcceptedVerifier()
         report = asyncio.run(run(self.bundle, [self.claim], self.directory / "proof",
-                                 Chat([translation or self.translation]), verifier=verifier))
+                                 Chat([translation or self.translation]), refutation_limits(), verifier=verifier))
         self.assertEqual(len(report["findings"]), 1, report)
         return report, verifier
 

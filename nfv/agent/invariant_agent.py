@@ -44,6 +44,7 @@ from nfv.agent import integrity, library_theory
 from nfv.agent.translate import extract_code
 from nfv.backends import dafny
 from nfv.backends.registry import Backend, get as get_backend
+from nfv.shared.config import MAX_PROOF_ROUNDS, validate_proof_rounds
 from nfv.shared.copilot_client import CopilotChat
 
 SYSTEM = """\
@@ -478,7 +479,7 @@ async def prove(
     frozen_model: str,
     entry_point: str,
     *,
-    max_rounds: int = 5,
+    max_rounds: int = MAX_PROOF_ROUNDS,
     timeout: float = 600.0,
     verify_budget_s: float = 60.0,
     precondition_rescue: bool = False,
@@ -496,18 +497,15 @@ async def prove(
     trivial one. `max_rounds` is a safety stop against a model that loops without
     making progress.
 
-    The cap is 5 because the measured return beyond that is negligible and the
-    risk is not: on gpt-5.5, 80% of proofs land within one round and only 4 of 73
-    needed more than five, while proofs that took many rounds were markedly more
-    likely to be unsound (unsound mean 2.40 rounds vs 1.06 for sound, and no
-    unsound proof ever verified at round 0). Extra rounds buy little coverage and
-    mostly extend the agent's opportunity to weaken the obligation.
+    Proof repair is capped at two model rounds, excluding the initial verifier
+    attempt.
 
     `precondition_rescue` adds ONE further round after those are exhausted, in
     which the entry precondition may be strengthened if the agent can tie it to
     the docstring. A proof from that round is returned with `rescue_used=True`
     and must be reported separately.
     """
+    validate_proof_rounds(max_rounds)
     bk = get_backend(backend) if isinstance(backend, str) else backend
     naive = getattr(bk, "naive", False)
     system = render(NAIVE_SYSTEM if naive else SYSTEM, bk)

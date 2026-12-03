@@ -12,5 +12,6 @@ invariants, gh-aw workflow lessons and conventions. Key points:
   `python -m unittest discover -s workflow/tests`.
 - Work on `dev` or feature branches; never commit `prompts.txt`, `.vscode/` or
   `.github/skills/agentic-workflows/`.
+- Preserve intermediate commits: use merge commits, never squash-merge pull requests.
 - To set up or debug the NFV PR reviewer, use the `nfv-pr-review` skill in
   `.github/skills/nfv-pr-review/SKILL.md`.

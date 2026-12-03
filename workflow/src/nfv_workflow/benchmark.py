@@ -27,6 +27,7 @@ from .cli import audit, audit_limits, load, save
 from .general import Limits, select_properties, validate_finding, validate_verification
 from .github import Abstain, GitHub, repository, sha
 from .outcomes import EXHAUSTED, INVALID, REFUTED, VERIFIED
+from .outcomes import InfrastructureFailure
 from .publish import text
 from .source_context import function_catalog
 
@@ -35,11 +36,23 @@ TOTAL = 206
 ENTRY_COUNTS = (5, TOTAL)
 SHARD_SIZE = 8
 LABELS = ("correct", "incorrect")
-PREDICTIONS = (*LABELS, "abstain")
+INFRASTRUCTURE = "infrastructure_failure"
+PREDICTIONS = (*LABELS, "abstain", INFRASTRUCTURE)
 CASE_ID = re.compile(r"case-[a-f0-9]{32}")
 USAGE_FIELDS = ("api_calls", "input_tokens", "output_tokens", "nano_aiu")
 DASHBOARD_TITLE = "Nightly nfv-micro-bench evaluation dashboard"
 ARCHIVE_TITLE = "Nightly nfv-micro-bench evaluation archive"
+BACKENDS = ("dafny", "lean")
+LEAN_EVIDENCE_PROTOCOL = "native-lean-pr-review-v1"
+
+
+def run_backend(run):
+    backend = run.get("backend", "dafny")
+    if run.get("tool", "nfv") != "nfv" or backend not in BACKENDS:
+        raise Abstain("Unsupported benchmark tool/backend")
+    if backend == "lean" and run.get("evidence_protocol") != LEAN_EVIDENCE_PROTOCOL:
+        raise Abstain("Lean benchmarks require the native PR-review evidence protocol")
+    return backend
 
 
 def now():
@@ -84,37 +97,60 @@ def make_case(entry, release, repo):
     return {"id": "case-" + uuid.uuid4().hex, "bundle": bundle, "properties": [proposal]}
 
 
+def shard_size(limits):
+    size = min(SHARD_SIZE, 330 * 60 // (limits.entry_seconds + 3 * limits.verifier_timeout))
+    if size < 1:
+        raise Abstain("PR-review time limits exceed the benchmark worker's six-hour job budget")
+    return size
+
+
 def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None, *, count=TOTAL,
-            execution="actions"):
+            sample_seed="", backend="dafny", execution="actions"):
     if execution not in ("actions", "local"):
         raise Abstain("Unsupported benchmark execution location")
     release, repo = sha(release), repository(repo)
+    if backend not in BACKENDS:
+        raise Abstain("Benchmark backend must be dafny or lean")
     if type(count) is not int or count not in ENTRY_COUNTS:
         raise Abstain("Choose a five-entry pilot or the complete 206-entry benchmark")
+    if (not isinstance(sample_seed, str) or (sample_seed and (
+            count != 5 or not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", sample_seed)))):
+        raise Abstain("A sample seed is a 1..80 character identifier for five-entry pilots only")
     if (not isinstance(model, str) or not model.strip() or model != model.strip()
             or len(model) > 200 or any(ord(char) < 32 for char in model)):
-        raise Abstain("Use the explicitly configured PR-review NFV_MODEL")
+        raise Abstain("Use an explicitly configured benchmark model")
     if not all(re.fullmatch(r"[1-9]\d*", str(value)) for value in (run_id, attempt)):
         raise Abstain("Expected positive Actions run and attempt IDs")
     limits = replace(limits or audit_limits(), minimize_assumptions=False)
-    if SHARD_SIZE * (limits.entry_seconds + 3 * limits.verifier_timeout) > 330 * 60:
-        raise Abstain("PR-review time limits exceed the benchmark worker's six-hour job budget")
+    size = shard_size(limits)
     data = load(dataset)
     entries = data["entries"]
     if (data.get("total") != TOTAL or len(entries) != TOTAL
             or len({entry["entry_id"] for entry in entries}) != TOTAL
             or Counter(entry["label"] for entry in entries) != {"correct": 103, "incorrect": 103}):
         raise Abstain("Expected the frozen 206-entry, 103/103 nfv-micro-bench dataset")
-    shards = math.ceil(count / SHARD_SIZE)
+    shards = math.ceil(count / size)
     run = {"repository": repo, "run_id": str(run_id), "sweep_id": f"{run_id}-{attempt}",
            "release_sha": release, "model": model, "limits": asdict(limits),
            "dataset_sha256": hashlib.sha256(Path(dataset).read_bytes()).hexdigest(),
+           "tool": "nfv", "backend": backend,
            "started_at": now(), "total": count, "shards": shards, "billing": "personal-pat"}
     if execution == "local":
         run["execution"] = "local"
+    from .chat import inference_policy
+    run["inference"] = inference_policy()
+    if size != SHARD_SIZE:
+        run["shard_size"] = size
+    if backend == "lean":
+        run["evidence_protocol"] = LEAN_EVIDENCE_PROTOCOL
     # Frozen dataset order alternates reference/mutant; do not expose that order.
     entries = list(entries)
-    random.SystemRandom().shuffle(entries)
+    if sample_seed:
+        # Rank identities, never labels, to repeat a label-blind sample across models.
+        entries.sort(key=lambda entry: digest([sample_seed, entry["entry_id"]]))
+        run["sample_seed"] = sample_seed
+    else:
+        random.SystemRandom().shuffle(entries)
     entries = entries[:count]
     output = Path(output)
     if output.exists():
@@ -122,7 +158,7 @@ def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None,
     manifest = {"schema": 1, "run": run, "cases": []}
     for shard in range(shards):
         cases = []
-        for entry in entries[shard * SHARD_SIZE:(shard + 1) * SHARD_SIZE]:
+        for entry in entries[shard * size:(shard + 1) * size]:
             case = make_case(entry, release, repo)
             cases.append(case)
             manifest["cases"].append({"id": case["id"], "entry_id": entry["entry_id"],
@@ -138,6 +174,7 @@ def prepared_cases(directory):
     directory = Path(directory)
     manifest = load(directory / "manifest.json")
     run = manifest["run"]
+    run_backend(run)
     sha(run["release_sha"])
     repository(run["repository"])
     limits = Limits(**run["limits"])
@@ -145,7 +182,10 @@ def prepared_cases(directory):
     total = run["total"]
     if type(total) is not int or total not in ENTRY_COUNTS:
         raise Abstain("Invalid benchmark entry count")
-    shards = math.ceil(total / SHARD_SIZE)
+    size = run.get("shard_size", SHARD_SIZE)
+    if type(size) is not int or size != shard_size(limits):
+        raise Abstain("Benchmark shard size disagrees with its frozen time limits")
+    shards = math.ceil(total / size)
     if (manifest.get("schema") != 1 or run["shards"] != shards
             or limits.minimize_assumptions is not False or len(cases) != total
             or len({case["id"] for case in cases}) != total
@@ -159,7 +199,7 @@ def prepared_cases(directory):
     for shard in range(shards):
         payload = load(directory / "shards" / f"{shard}.json")
         if (payload.get("schema") != 1 or payload["run"] != run or payload["shard"] != shard
-                or len(payload["cases"]) != min(SHARD_SIZE, total - shard * SHARD_SIZE)):
+                or len(payload["cases"]) != min(size, total - shard * size)):
             raise Abstain("Benchmark shard disagrees with its frozen run")
         for case in payload["cases"]:
             key = case["id"]
@@ -173,20 +213,24 @@ def prepared_cases(directory):
     return manifest, inputs
 
 
-def select(directory, shard, output, release, model, sweep):
+def select(directory, shard, output, release, model, sweep, *, backend="dafny"):
     manifest, _ = prepared_cases(directory)
     run = manifest["run"]
-    if (run["release_sha"], run["model"], run["sweep_id"]) != (release, model, sweep):
-        raise Abstain("Benchmark source/model/sweep changed after preparation")
+    if (run["release_sha"], run["model"], run["sweep_id"], run_backend(run)) != (release, model, sweep, backend):
+        raise Abstain("Benchmark source/model/sweep/backend changed after preparation")
     if type(shard) is not int or not 0 <= shard < run["shards"]:
         raise Abstain("Invalid benchmark shard")
     save(output, load(Path(directory) / "shards" / f"{shard}.json"))
 
 
-def prediction(report, case):
+def prediction(report, case, *, backend="dafny"):
     """Revalidate native acceptance; a failed verifier is never an incorrect label."""
     if report.get("completed") is not True or report["errors"]:
         raise Abstain("Benchmark audit did not complete")
+    if backend not in BACKENDS or report.get("backend", "dafny") != backend or any(
+            evidence.get("backend", "dafny") != backend
+            for evidence in [*report["findings"], *report["verified"]]):
+        raise Abstain("Benchmark evidence backend disagrees with the frozen run")
     bundle = case["bundle"]
     claims = select_properties(case["properties"], bundle)
     if (len(claims) != 1 or report["identity"] != bundle["identity"]
@@ -204,13 +248,44 @@ def prediction(report, case):
             raise Abstain("Refutation does not match the benchmark property")
         finding = findings[0]
         if (finding["retained_assumptions"] != list(range(len(finding["translation"]["assumptions"])))
-                or finding["minimization"]):
+                or (backend == "dafny" and "minimization" not in finding)
+                or finding.get("minimization")):
             raise Abstain("Benchmark refutation unexpectedly minimized its assumptions")
         validate_finding(finding, bundle)
         return "incorrect"
     if status not in (EXHAUSTED, INVALID) or findings or proofs:
         raise Abstain("Unexpected benchmark audit outcome")
     return "abstain"
+
+
+def validate_infrastructure_failure(directory, case, run):
+    directory = Path(directory)
+    failure = load(directory / "infrastructure-failure.json")
+    if (failure.get("schema") != 1 or failure.get("kind") != "nfv-infrastructure-failure"
+            or failure.get("case_id") != case["id"] or failure.get("input_sha256") != digest(case)
+            or failure.get("backend") != run_backend(run)
+            or failure.get("limits") != run["limits"]
+            or failure.get("inference") != run.get("inference")
+            or not isinstance(failure.get("diagnostic"), str) or not failure["diagnostic"].strip()
+            or failure.get("error_type") not in ("InfrastructureFailure", "InferenceFailure", "ToolFailure")):
+        raise Abstain("Invalid case-bound infrastructure failure evidence")
+    report_path = directory / "report.json"
+    report_hash = hashlib.sha256(report_path.read_bytes()).hexdigest() if report_path.exists() else None
+    if report_hash != failure.get("report_sha256"):
+        raise Abstain("Infrastructure failure report changed")
+    if report_hash is not None:
+        report = load(report_path)
+        claims = select_properties(case["properties"], case["bundle"])
+        failures = report.get("infrastructure_failures", [])
+        if (report.get("completed") is not True or report["identity"] != case["bundle"]["identity"]
+                or report.get("backend", "dafny") != run_backend(run)
+                or report["limits"] != run["limits"] or report.get("inference") != run.get("inference")
+                or report["properties"] or report["findings"] or report["verified"] or report["failures"]
+                or len(failures) != 1 or failures[0]["id"] != claims[0]["id"]
+                or failures[0]["kind"] not in ("inference", "verifier")
+                or report["errors"] != [failures[0]["diagnostic"]]):
+            raise Abstain("Infrastructure failure disagrees with the settled native report")
+    return failure
 
 
 def worker(payload_path, output):
@@ -234,7 +309,11 @@ def run_cases(payload_path, output):
     env = os.environ
     payload = load(payload_path)
     run = payload["run"]
+    backend = run_backend(run)
     limits = Limits(**run["limits"])
+    from .chat import inference_policy
+    if run.get("inference") != inference_policy():
+        raise Abstain("Benchmark inference settings changed after preparation")
     if limits.minimize_assumptions is not False or env.get("NFV_MODEL") != run["model"]:
         raise Abstain("Benchmark model or no-minimization policy changed")
     output = Path(output)
@@ -254,24 +333,41 @@ def run_cases(payload_path, output):
         env.update(NFV_BUNDLE=str(directory / "bundle.json"), NFV_MODEL=run["model"], NFV_OUT=str(directory))
         started = time.monotonic()
         try:
-            audit(directory / "proposals.json", limits, Options(False, False), render_report=False)
+            audit(directory / "proposals.json", limits, Options(False, False),
+                  render_report=False, backend=backend)
             report = load(directory / "report.json")
             if report["limits"] != run["limits"]:
                 raise Abstain("Benchmark audit did not use the frozen PR-review budgets")
-            label = prediction(report, case)
+            if report.get("inference") != run["inference"]:
+                raise Abstain("Benchmark audit did not use the frozen inference settings")
+            label = prediction(report, case, backend=backend)
+            status = report["properties"][0]["status"]
+        except InfrastructureFailure as exc:
+            report_path = directory / "report.json"
+            failure = {"schema": 1, "kind": "nfv-infrastructure-failure", "case_id": case["id"],
+                       "input_sha256": digest(case), "backend": backend, "limits": run["limits"],
+                       "inference": run["inference"], "error_type": type(exc).__name__,
+                       "diagnostic": str(exc)[:3000],
+                       "report_sha256": hashlib.sha256(report_path.read_bytes()).hexdigest()
+                       if report_path.exists() else None}
+            save(directory / "infrastructure-failure.json", failure)
+            validate_infrastructure_failure(directory, case, run)
+            label, status = INFRASTRUCTURE, "infrastructure failure"
+            print(f"NFV infrastructure failure for {case['id']}: {exc}", file=sys.stderr, flush=True)
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             result["errors"].append(f"{case['id']}: {exc}")
             save(target, result)
             raise
-        entry = report["properties"][0]
-        row = {"id": case["id"], "prediction": label, "status": entry["status"],
+        row = {"id": case["id"], "prediction": label, "status": status,
                "elapsed_seconds": time.monotonic() - started}
-        if entry.get("failure_kind") == "verifier_crash":
-            row.update(failure_kind="verifier_crash", diagnostic=entry["diagnostic"])
+        if label != INFRASTRUCTURE:
+            entry = report["properties"][0]
+            if entry.get("failure_kind") == "verifier_crash":
+                row.update(failure_kind="verifier_crash", diagnostic=entry["diagnostic"])
         result["rows"].append(row)
         save(target, result)
         print(json.dumps({"event": "benchmark_case_completed", "id": case["id"],
-                          "status": report["properties"][0]["status"]}), flush=True)
+                          "status": status}), flush=True)
     result["completed"] = True
     save(target, result)
     return result
@@ -365,7 +461,12 @@ def summarize(prepared, evidence, output, workers_succeeded=True, usage_director
             if result != original:
                 raise Abstain("Conflicting primary and backup benchmark checkpoints")
             for row in result["rows"]:
-                for name in ("input.json", "report.json"):
+                names = ("input.json", "infrastructure-failure.json") if row["prediction"] == INFRASTRUCTURE else (
+                    "input.json", "report.json")
+                if (row["prediction"] == INFRASTRUCTURE
+                        and load(path.parent / row["id"] / "infrastructure-failure.json").get("report_sha256")):
+                    names += ("report.json",)
+                for name in names:
                     if load(path.parent / row["id"] / name) != load(original_path.parent / row["id"] / name):
                         raise Abstain("Conflicting primary and backup benchmark audit evidence")
             continue
@@ -383,10 +484,18 @@ def summarize(prepared, evidence, output, workers_succeeded=True, usage_director
             directory = path.parent / key
             if load(directory / "input.json") != inputs[key]:
                 raise Abstain("Captured benchmark input changed")
+            if row["prediction"] == INFRASTRUCTURE:
+                validate_infrastructure_failure(directory, inputs[key], run)
+                if row["status"] != "infrastructure failure":
+                    raise Abstain("Infrastructure failure has a property-analysis status")
+                rows[key] = {**expected[key], **row}
+                continue
             report = load(directory / "report.json")
             if report["limits"] != run["limits"]:
                 raise Abstain("Recorded audit budgets disagree with the frozen run")
-            label = prediction(report, inputs[key])
+            if report.get("inference") != run.get("inference"):
+                raise Abstain("Recorded inference settings disagree with the frozen run")
+            label = prediction(report, inputs[key], backend=run_backend(run))
             if row["prediction"] != label or row["status"] != report["properties"][0]["status"]:
                 raise Abstain("Recorded prediction disagrees with native proof evidence")
             for field in ("failure_kind", "diagnostic"):
@@ -414,15 +523,18 @@ def summarize(prepared, evidence, output, workers_succeeded=True, usage_director
     matrix = {label: dict.fromkeys(PREDICTIONS, 0) for label in LABELS}
     for row in rows.values():
         matrix[row["label"]][row["prediction"]] += 1
-    decisive = sum(row["prediction"] != "abstain" for row in rows.values())
+    decisive = sum(row["prediction"] in LABELS for row in rows.values())
     matched = sum(row["prediction"] == row["label"] for row in rows.values())
-    evaluated = sum(row["status"] != "not evaluated" for row in rows.values())
-    completed = evaluated == total and len(seen_shards) == shards and not errors
+    infrastructure = sum(row["prediction"] == INFRASTRUCTURE for row in rows.values())
+    attempted = sum(row["status"] != "not evaluated" for row in rows.values())
+    evaluated = attempted - infrastructure
+    completed = attempted == total and len(seen_shards) == shards and not errors
     finished = now()
     elapsed = (datetime.fromisoformat(finished) - datetime.fromisoformat(run["started_at"])).total_seconds()
     summary = {"schema": 1, "run": run, "completed": completed, "finished_at": finished,
                "elapsed_seconds": elapsed,
-               "evaluated": evaluated, "not_evaluated": total - evaluated,
+               "evaluated": evaluated, "attempted": attempted, "infrastructure_failures": infrastructure,
+               "not_evaluated": total - attempted,
                "predictions": {label: sum(row["prediction"] == label for row in rows.values())
                                for label in PREDICTIONS},
                "matrix": matrix, "matched": matched, "decisive": decisive,
@@ -456,22 +568,31 @@ def render(summary):
     answered = summary["answered_accuracy"]
     lines = [f"<!-- nfv-micro-bench:{run['repository']}:{run['run_id']} -->",
              "# nfv-micro-bench " + ("five-entry pilot" if total == 5 else "local" if local else "nightly") + " statistics", "",
-             f"**Complete {kind}.**" if summary["completed"] else f"**PARTIAL {kind}; operational failures or unevaluated entries remain.**",
-             f"Evaluated **{summary['evaluated']}/{total}** entries. "
-             + ("Evidence is retained in the local run directory." if local else f"[Run and evidence artifacts]({url})."), "",
-             f"NFV `{text(run['release_sha'])}`; model `{text(run['model'])}`; personal PAT billing.",
+             (f"**Complete {kind}" + (" with infrastructure failures.**" if summary.get("infrastructure_failures")
+                                      else ".**")) if summary["completed"]
+             else f"**PARTIAL {kind}; interrupted or unevaluated entries remain.**",
+             f"Attempted **{summary.get('attempted', summary['evaluated'])}/{total}** entries; "
+             f"native outcomes **{summary['evaluated']}**, infrastructure failures "
+             f"**{summary.get('infrastructure_failures', 0)}**. "
+             + ("Evidence is retained in the local run directory." if local
+                else f"[Run and evidence artifacts]({url})."), "",
+             f"NFV `{text(run['release_sha'])}`; backend `{text(run.get('backend', 'dafny'))}`; "
+             f"model `{text(run['model'])}`; personal PAT billing.",
              f"Dataset SHA-256: `{text(run['dataset_sha256'])}`.",
              f"Started: {text(run['started_at'])}; finished: {text(summary['finished_at'])}.", "",
              f"Elapsed wall time, including worker queueing: **{summary['elapsed_seconds']:.0f} seconds**.", "",
-             "| Ground-truth label | Predicted correct | Predicted incorrect | Abstain / not evaluated |",
-             "|---|---:|---:|---:|"]
+             "| Ground-truth label | Predicted correct | Predicted incorrect | Abstain / not evaluated | Infra failure |",
+             "|---|---:|---:|---:|---:|"]
     for label in LABELS:
         cells = summary["matrix"][label]
-        lines.append(f"| {label} | {cells['correct']} | {cells['incorrect']} | {cells['abstain']} |")
+        lines.append(f"| {label} | {cells['correct']} | {cells['incorrect']} | {cells['abstain']} | "
+                     f"{cells.get(INFRASTRUCTURE, 0)} |")
     lines += ["", f"**Overall accuracy:** {summary['accuracy']:.2%} ({summary['matched']}/{total}).",
               f"**Coverage:** {summary['coverage']:.2%} ({summary['decisive']}/{total}).",
               "**Accuracy among decisive results:** " + ("N/A." if answered is None else f"{answered:.2%}."),
               "", "Verification proof -> correct; otherwise witnessed refutation proof -> incorrect; otherwise abstain.",
+              "Infrastructure failures are terminal operational results, not formal verdicts or proof-search abstentions; "
+              "they remain in the full denominator and do not prevent later entries from running.",
               "Repository-context collection, assumption/failure minimization, shorter-property generation and candidate-fix generation are disabled.",
               "This evaluates the shared PR classifier with supplied specifications, not PR intent extraction or the paper pipeline.",
               "Results concern translated models under stated assumptions, not confirmed source bugs or source-correctness proofs. "
@@ -485,6 +606,15 @@ def render(summary):
         lines += [f"**Isolated verifier crashes: {crashes}.** These entries count as abstentions, "
                   "not proofs or refutations; their diagnostics remain in the native evidence. "
                   "Other entries were allowed to continue.", ""]
+    if run.get("continuation"):
+        continuation = run["continuation"]
+        source_url = (f"https://github.com/{run['repository']}/actions/runs/"
+                      f"{continuation['source_run_id']}")
+        lines += [f"Checkpoint continuation of [the original run]({source_url}): "
+                  f"retains {continuation['reused']} completed entries and retries only "
+                  f"{continuation['pending']} unfinished entries with the original reviewer "
+                  "revision, model and budgets. Credits include both attempts; the original "
+                  "run and its failures remain unchanged.", ""]
     if summary.get("recovered_shards"):
         lines += [f"Recovered **{len(summary['recovered_shards'])} shard checkpoints** from backup agent artifacts "
                   "without rerunning inference; the same native evidence checks apply.", ""]
@@ -506,7 +636,7 @@ def render(summary):
         lines += ["| Abstention reason | Entries |", "|---|---:|"]
         lines += [f"| {text(reason)} | {count} |" for reason, count in sorted(summary["abstention_reasons"].items())]
     lines += ["", "**Verdict counts:** " + ", ".join(
-        f"{label}={summary['predictions'][label]}" for label in PREDICTIONS) + "."]
+        f"{label}={summary['predictions'].get(label, 0)}" for label in PREDICTIONS) + "."]
     if summary["errors"]:
         lines += ["", "**Operational failures:**"]
         lines += [f"- {text(error)}" for error in summary["errors"]]
@@ -666,7 +796,7 @@ def selected_records(records):
 def completed_full_records(records):
     return [record for record in selected_records(records) if record[0]["completed"] is True
             and record[0]["run"]["total"] == TOTAL
-            and record[0]["evaluated"] == TOTAL and not record[0]["errors"]]
+            and record[0].get("attempted", record[0]["evaluated"]) == TOTAL and not record[0]["errors"]]
 
 
 def percentage(value):
@@ -677,7 +807,8 @@ def dashboard_body(repo, records, archives, legacy):
     records = selected_records(records)
     complete = completed_full_records(records)
     lines = [f"<!-- nfv-benchmark-dashboard:{repo} -->", f"# {DASHBOARD_TITLE}", "",
-             "Latest completed full **206-entry** run; pilots and partial/failed sweeps never replace it.",
+             "Latest completed full **206-entry** run; pilots and interrupted sweeps never replace it. "
+             "Completed runs retain explicit infrastructure failures in the denominator.",
              "Precision means accuracy among decisive results, not incorrect-class precision.", ""]
 
     def row(record):
@@ -686,6 +817,7 @@ def dashboard_body(repo, records, archives, legacy):
         revision = sha(run["release_sha"])
         date = utc_date(summary["publication_run_created_at"]).strftime("%Y-%m-%d")
         status = ("Complete" if summary["completed"] else "PARTIAL / failed") + f" ({run['total']})"
+        status += f"; infra={summary.get('infrastructure_failures', 0)}"
         precision = summary["answered_accuracy"]
         credits = summary.get("ai_credits")
         aic = credits.get("total") if credits is not None else None
@@ -693,11 +825,12 @@ def dashboard_body(repo, records, archives, legacy):
                 + percentage(precision)
                 + f" | {summary['coverage']:.2%} | "
                 + ("unavailable" if aic is None else f"{aic:.5f}")
-                + f" | {text(run['model'])} | [{revision[:10]}](https://github.com/{repo}/commit/{revision})"
+                + f" | {text(run['model'])} | {text(run.get('backend', 'dafny'))}"
+                + f" | [{revision[:10]}](https://github.com/{repo}/commit/{revision})"
                 + f" | [Run / evidence](https://github.com/{repo}/actions/runs/{run['run_id']}) |")
 
-    header = ["| Date (UTC) / statistics | Status (entries) | Accuracy | Precision | Coverage | AIC | Model | NFV SHA | Evidence |",
-              "|---|---|---:|---:|---:|---:|---|---|---|"]
+    header = ["| Date (UTC) / statistics | Status (entries) | Accuracy | Precision | Coverage | AIC | Model | Backend | NFV SHA | Evidence |",
+              "|---|---|---:|---:|---:|---:|---|---|---|---|"]
     lines += ["## Latest completed full run", ""]
     lines += header + [row(complete[0])] if complete else ["No completed full run has been archived yet."]
     lines += ["", "## Recent runs", "", *header]
@@ -757,6 +890,10 @@ def archived_statistics(api, repo):
 
 def benchmark_card(api, repo, output):
     _, _, records, _, _ = archived_statistics(api, repo)
+    write_card(records, output)
+
+
+def write_card(records, output):
     complete = completed_full_records(records)
     if not complete:
         raise Abstain("No completed full benchmark run is archived; refusing to replace the card")
@@ -765,7 +902,8 @@ def benchmark_card(api, repo, output):
     date = utc_date(summary["publication_run_created_at"]).strftime("%Y-%m-%d")
     lines = [
         ("nfv-micro-bench | Latest completed full run", 24, 21, "#f0f6fc"),
-        (f"{date} UTC | Model: {run['model']} | {TOTAL} entries", 55, 15, "#c9d1d9"),
+        (f"{date} UTC | {run.get('backend', 'dafny')} | {run['model']} | {TOTAL} entries"
+         f" | Infra: {summary.get('infrastructure_failures', 0)}", 55, 15, "#c9d1d9"),
         (f"Accuracy: {percentage(summary['accuracy'])}    "
          f"Precision (decisive accuracy): {percentage(summary['answered_accuracy'])}",
          86, 15, "#79c0ff"),
@@ -787,6 +925,7 @@ def benchmark_card(api, repo, output):
 
 
 def publish(summary, api, repo, category):
+    run_backend(summary["run"])
     if summary["run"]["repository"] != repository(repo):
         raise Abstain("Benchmark publication repository changed")
     repo_id, category_id = publication_target(api, repo, category)
@@ -826,6 +965,19 @@ def publish(summary, api, repo, category):
     return dashboard["url"]
 
 
+def refresh_dashboard(api, repo):
+    repo = repository(repo)
+    discussions, archives, records, _, legacy = archived_statistics(api, repo)
+    dashboard = marked_item(discussions, f"<!-- nfv-benchmark-dashboard:{repo} -->")
+    if dashboard is None:
+        raise Abstain("No benchmark dashboard exists to refresh")
+    body = dashboard_body(repo, records, archives, legacy)
+    marker = f"<!-- nfv-benchmark-dashboard-refresh:{repo}:{digest(body)} -->"
+    if marked_item(discussion_comments(api, dashboard["id"]), marker) is None:
+        append_comment(api, dashboard["id"], marker + "\n" + body)
+    return dashboard["url"]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -833,10 +985,13 @@ def main(argv=None):
     for flag in ("dataset", "out", "release-sha", "model", "repository", "run-id", "attempt"):
         p.add_argument("--" + flag, required=True)
     p.add_argument("--entries", type=int, choices=ENTRY_COUNTS, default=TOTAL)
+    p.add_argument("--sample-seed", default="")
+    p.add_argument("--backend", choices=BACKENDS, default="dafny")
     p = commands.add_parser("select")
     for flag in ("prepared", "out", "release-sha", "model", "sweep"):
         p.add_argument("--" + flag, required=True)
     p.add_argument("--shard", type=int, required=True)
+    p.add_argument("--backend", choices=BACKENDS, default="dafny")
     p = commands.add_parser("worker")
     p.add_argument("--payload", required=True)
     p.add_argument("--out", required=True)
@@ -852,6 +1007,14 @@ def main(argv=None):
     p = commands.add_parser("card", help="Render archived statistics without inference or publication")
     p.add_argument("--repository", required=True)
     p.add_argument("--out", required=True)
+    p = commands.add_parser("dashboard", help="Append an updated dashboard from saved statistics; no inference")
+    p.add_argument("--repository", required=True)
+    p = commands.add_parser("site", help="Build the leaderboard and card from archived statistics")
+    p.add_argument("--repository", required=True)
+    p.add_argument("--dataset", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--hold-backend-until-merged", action="append", default=[], metavar="BACKEND=PR_NUMBER",
+                   help="Withhold a backend from the site and card until this repository PR is merged")
     for name in ("check-publication", "publish"):
         p = commands.add_parser(name)
         p.add_argument("--repository", required=True)
@@ -862,15 +1025,17 @@ def main(argv=None):
     try:
         if args.command == "prepare":
             run = prepare(args.dataset, args.out, args.release_sha, args.model,
-                          args.repository, args.run_id, args.attempt, count=args.entries)
+                          args.repository, args.run_id, args.attempt, count=args.entries,
+                          sample_seed=args.sample_seed, backend=args.backend)
             if os.environ.get("GITHUB_OUTPUT"):
                 with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8", newline="\n") as stream:
-                    for field in ("release_sha", "model", "sweep_id"):
+                    for field in ("release_sha", "model", "sweep_id", "backend"):
                         stream.write(f"{field}={run[field]}\n")
                     stream.write("matrix=" + json.dumps({"shard": list(range(run["shards"]))}) + "\n")
             print(json.dumps(run))
         elif args.command == "select":
-            select(args.prepared, args.shard, args.out, args.release_sha, args.model, args.sweep)
+            select(args.prepared, args.shard, args.out, args.release_sha, args.model, args.sweep,
+                   backend=args.backend)
         elif args.command == "worker":
             worker(args.payload, args.out)
         elif args.command == "summarize":
@@ -882,6 +1047,12 @@ def main(argv=None):
             print(json.dumps(summary["ai_credits"]))
         elif args.command == "card":
             benchmark_card(GitHub(), args.repository, args.out)
+        elif args.command == "dashboard":
+            print(refresh_dashboard(GitHub(), args.repository))
+        elif args.command == "site":
+            from .leaderboard import build_site
+            build_site(GitHub(), args.repository, args.dataset, args.out,
+                       holds=args.hold_backend_until_merged)
         elif args.command == "check-publication":
             publication_target(GitHub(), args.repository, args.category)
         elif args.command == "publish":

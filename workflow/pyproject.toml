@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "neuro-formal-verification-workflow"
 version = "0.1.0"
-description = "Merged-PR, Dafny-only conditional model refutations"
+description = "Verification-first PR review with Dafny or Lean conditional model proofs"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []

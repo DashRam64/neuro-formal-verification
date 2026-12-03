@@ -5,6 +5,7 @@ name: NFV nightly micro-benchmark
 on:
   schedule:
     - cron: "17 8 * * *"
+    - cron: "17 9 * * *"
   workflow_dispatch:
     inputs:
       entries:
@@ -12,6 +13,32 @@ on:
         type: choice
         options: ["206", "5"]
         default: "206"
+      model:
+        description: Inference model (scheduled runs use gpt-5.6-sol for both backends)
+        type: choice
+        options: ["gpt-5.6-sol", "gpt-6.2-sol", "claude-opus-5.5"]
+        default: "claude-opus-5.5"
+      backend:
+        description: Verification backend (scheduled runs use Dafny at 08:17 UTC and Lean at 09:17 UTC)
+        type: choice
+        options: ["dafny", "lean"]
+        default: "dafny"
+      sample_seed:
+        description: Repeatable label-blind five-entry pilot sample (empty uses fresh randomness)
+        type: string
+        default: ""
+      review_budgets:
+        description: Per-run NFV_REVIEW_BUDGETS JSON (empty preserves repository configuration)
+        type: string
+        default: ""
+      resume_run_id:
+        description: Continue unfinished entries from this completed benchmark Actions run
+        type: string
+        default: ""
+      resume_entries:
+        description: Exact number of unfinished entries approved for continuation
+        type: number
+        default: 0
 
 permissions:
   contents: read
@@ -19,6 +46,7 @@ permissions:
 
 concurrency:
   group: nfv-micro-bench-${{ github.repository }}
+  queue: max
   cancel-in-progress: false
 
 jobs:
@@ -27,26 +55,37 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
       discussions: read
     outputs:
       release_sha: ${{ steps.prepare.outputs.release_sha }}
       model: ${{ steps.prepare.outputs.model }}
+      backend: ${{ steps.prepare.outputs.backend }}
       sweep_id: ${{ steps.prepare.outputs.sweep_id }}
       matrix: ${{ steps.prepare.outputs.matrix }}
+      control_sha: ${{ steps.prepare.outputs.control_sha }}
     steps:
       - name: Require personal billing and resolve trusted dev once
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
           HAS_INFERENCE_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN != '' }}
-          NFV_MODEL: ${{ vars.NFV_MODEL }}
+          NFV_MODEL: ${{ github.event_name == 'workflow_dispatch' && inputs.model || 'gpt-5.6-sol' }}
+          NFV_BENCH_BACKEND: ${{ github.event_name == 'workflow_dispatch' && inputs.backend || github.event.schedule == '17 9 * * *' && 'lean' || 'dafny' }}
           EVENT_NAME: ${{ github.event_name }}
           WORKFLOW_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           test "$HAS_INFERENCE_TOKEN" = true || { echo "::error::COPILOT_GITHUB_TOKEN is required; no organization-billing fallback"; exit 1; }
-          test -n "$NFV_MODEL" || { echo "::error::Configure the PR-review NFV_MODEL"; exit 1; }
+          case "$NFV_MODEL" in
+            gpt-5.6-sol|gpt-6.2-sol|claude-opus-5.5) ;;
+            *) echo "::error::Unsupported benchmark model"; exit 1 ;;
+          esac
+          case "$NFV_BENCH_BACKEND" in
+            dafny|lean) ;;
+            *) echo "::error::NFV_BENCH_BACKEND must be dafny or lean"; exit 1 ;;
+          esac
           if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
             release_sha="$WORKFLOW_SHA"
           else
@@ -54,6 +93,8 @@ jobs:
           fi
           [[ "$release_sha" =~ ^[0-9a-f]{40}$ ]]
           echo "release_sha=$release_sha" >> "$GITHUB_OUTPUT"
+          echo "model=$NFV_MODEL" >> "$GITHUB_OUTPUT"
+          echo "backend=$NFV_BENCH_BACKEND" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.source.outputs.release_sha }}
@@ -81,18 +122,50 @@ jobs:
         id: prepare
         env:
           NFV_RELEASE_SHA: ${{ steps.source.outputs.release_sha }}
-          NFV_MODEL: ${{ vars.NFV_MODEL }}
+          NFV_MODEL: ${{ steps.source.outputs.model }}
+          NFV_BENCH_BACKEND: ${{ steps.source.outputs.backend }}
+          NFV_REVIEW_BUDGETS: ${{ github.event_name == 'workflow_dispatch' && inputs.review_budgets || vars.NFV_REVIEW_BUDGETS }}
           NFV_SYNTAX_ROUNDS: ${{ vars.NFV_SYNTAX_ROUNDS }}
           NFV_PROOF_ROUNDS: ${{ vars.NFV_PROOF_ROUNDS }}
+          NFV_PROOF_ROUNDS_VERIF: ${{ vars.NFV_PROOF_ROUNDS_VERIF }}
+          NFV_NUM_REFUT: ${{ vars.NFV_NUM_REFUT }}
           NFV_VERIFIER_TIMEOUT: ${{ vars.NFV_VERIFIER_TIMEOUT }}
+          NFV_MODEL_TIMEOUT: ${{ vars.NFV_MODEL_TIMEOUT }}
           NFV_PROPERTY_SECONDS: ${{ vars.NFV_PROPERTY_SECONDS }}
           NFV_BENCH_ENTRIES: ${{ github.event_name == 'workflow_dispatch' && inputs.entries || '206' }}
+          NFV_BENCH_SAMPLE_SEED: ${{ inputs.sample_seed }}
+          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+          RESUME_ENTRIES: ${{ inputs.resume_entries || '0' }}
+          REQUESTED_BUDGETS: ${{ inputs.review_budgets }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          python -m nfv_workflow.benchmark prepare \
-            --dataset nfv-plugin/paper/data/nl2post_safe.json --out prepared \
-            --release-sha "$NFV_RELEASE_SHA" --model "$NFV_MODEL" \
-            --repository "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
-            --entries "$NFV_BENCH_ENTRIES"
+          set -euo pipefail
+          if [[ -n "$RESUME_RUN_ID" ]]; then
+            test -z "$NFV_BENCH_SAMPLE_SEED"
+            test -z "$REQUESTED_BUDGETS"
+            python -m nfv_workflow.benchmark_resume fetch \
+              --repository "$GITHUB_REPOSITORY" --source-run-id "$RESUME_RUN_ID" \
+              --out "$RUNNER_TEMP/nfv-resume-source"
+            python -m nfv_workflow.benchmark_resume prepare \
+              --source "$RUNNER_TEMP/nfv-resume-source" --out prepared \
+              --repository "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+              --model "$NFV_MODEL" --backend "$NFV_BENCH_BACKEND" --control-sha "$NFV_RELEASE_SHA" \
+              --pending-count "$RESUME_ENTRIES"
+          else
+            test "$RESUME_ENTRIES" = 0
+            python -m nfv_workflow.benchmark prepare \
+              --dataset nfv-plugin/paper/data/nl2post_safe.json --out prepared \
+              --release-sha "$NFV_RELEASE_SHA" --model "$NFV_MODEL" --backend "$NFV_BENCH_BACKEND" \
+              --repository "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+              --entries "$NFV_BENCH_ENTRIES" --sample-seed "$NFV_BENCH_SAMPLE_SEED"
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: inputs.resume_run_id != ''
+        with:
+          name: nfv-bench-resume-source-${{ steps.prepare.outputs.sweep_id }}
+          path: ${{ runner.temp }}/nfv-resume-source
+          retention-days: 7
+          if-no-files-found: error
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: nfv-bench-inputs-${{ steps.prepare.outputs.sweep_id }}
@@ -117,8 +190,10 @@ jobs:
     with:
       release_sha: ${{ needs.prepare.outputs.release_sha }}
       model: ${{ needs.prepare.outputs.model }}
+      backend: ${{ needs.prepare.outputs.backend }}
       sweep_id: ${{ needs.prepare.outputs.sweep_id }}
       shard: ${{ matrix.shard }}
+      control_sha: ${{ needs.prepare.outputs.control_sha }}
     secrets: inherit
 
   publish:
@@ -133,7 +208,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.release_sha }}
+          ref: ${{ needs.prepare.outputs.control_sha || needs.prepare.outputs.release_sha }}
           path: nfv-plugin
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -160,17 +235,48 @@ jobs:
         with:
           pattern: "*-usage"
           path: usage
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        if: needs.prepare.outputs.control_sha != ''
+        with:
+          name: nfv-bench-resume-source-${{ needs.prepare.outputs.sweep_id }}
+          path: resume-source
       - name: Revalidate proof evidence and score against the hidden labels
         env:
           WORKERS_SUCCEEDED: ${{ needs.evaluate.result == 'success' }}
-        run: python -m nfv_workflow.benchmark summarize --prepared prepared --evidence evidence --fallback agent-backups --out statistics --workers-succeeded "$WORKERS_SUCCEEDED" --usage usage
+          CONTROL_SHA: ${{ needs.prepare.outputs.control_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$CONTROL_SHA" ]]; then
+            python -m nfv_workflow.benchmark_resume finish --prepared prepared --source resume-source \
+              --evidence evidence --usage usage --out continuation --workers-succeeded "$WORKERS_SUCCEEDED"
+            cp -R continuation/statistics statistics
+          else
+            python -m nfv_workflow.benchmark summarize --prepared prepared --evidence evidence \
+              --fallback agent-backups --out statistics --workers-succeeded "$WORKERS_SUCCEEDED" --usage usage
+          fi
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always() && needs.prepare.outputs.control_sha != ''
+        with:
+          name: nfv-bench-continuation-${{ needs.prepare.outputs.sweep_id }}
+          path: continuation
+          retention-days: 7
+          if-no-files-found: error
       - name: Append full statistics then a benchmark dashboard snapshot
         env:
           GH_TOKEN: ${{ github.token }}
           CATEGORY: ${{ vars.NFV_DISCUSSION_CATEGORY || 'General' }}
         run: python -m nfv_workflow.benchmark publish --summary statistics/summary.json --repository "$GITHUB_REPOSITORY" --category "$CATEGORY"
-      - name: Keep partial sweeps visibly unsuccessful
-        run: python -c "import json; from pathlib import Path; s=json.loads(Path('statistics/summary.json').read_text()); raise SystemExit(0 if s['completed'] else 'Partial benchmark sweep; inspect saved statistics and worker failures')"
+      - name: Keep infrastructure failures and interruptions visibly unsuccessful
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          s = json.loads(Path("statistics/summary.json").read_text())
+          if not s["completed"]:
+              raise SystemExit("Interrupted benchmark sweep; inspect saved statistics and worker failures")
+          if s.get("infrastructure_failures", 0):
+              raise SystemExit(f"Benchmark completed with {s['infrastructure_failures']} infrastructure failures; see published statistics")
+          PY
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         id: retain_statistics
         if: always()

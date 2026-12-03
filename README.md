@@ -7,6 +7,8 @@ Licensed under the MIT License. -->
 
 Read the blog: [Neuro-Formal Code Review: Can Proofs Help Enforce Intent at Scale?](https://risemsr.github.io/blog/2026-11-18-neuro-formal-code-review/).
 
+### 🏆 [NFV-microbench LEADERBOARD](https://microsoft.github.io/neuro-formal-verification/)
+
 Neuro-Formal Verification (NFV) is a set of techniques to answer questions about code with high
 empirical accuracy and proof-based verdicts (verification as well as refutation)
 by combining neuro-symbolic agents that translate intent, code and environment
@@ -52,6 +54,24 @@ not automatically a confirmed source-code bug. Failure to refute is not a proof
 of correctness.
 Verification likewise applies to the translated model under its assumptions,
 not automatically to the source code.
+
+## Verification backends
+
+The PR reviewer supports **Dafny (default)** and **Lean**. Choose either during
+[setup](workflow/ONBOARDING.md) or through the repository variable `NFV_BACKEND`;
+the installed workflow provisions the selected verifier automatically.
+
+| Backend | Verifier | Proof checking |
+|---|---|---|
+| `dafny` (default) | Dafny 4.11.0 / Z3 4.12.1 | SMT-based verification |
+| `lean` | Lean 4.19.0 / bundled Std | Kernel-checked proofs with axiom inspection |
+
+Both verify the complete property first, then try witnessed refutation on the
+same frozen model if verification is inconclusive. Neither silently falls back
+to the other or treats proof failure as correctness. See the
+[reviewer guide](workflow/README.md#choose-a-review-backend) for capabilities and
+limitations. For research reproduction with the core runner, see the
+[paper artifact](paper/README.md).
 
 ## Citation
 

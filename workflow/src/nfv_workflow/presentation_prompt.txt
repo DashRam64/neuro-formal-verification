@@ -13,7 +13,7 @@ Reverse-map EVERY witness key without renaming it or changing its value. A
 source expression must be copied verbatim from a captured source line and have
 an exact anchor (excerpt is the whole line after the numbered_lines "N| ").
 Use the source-language variable, field, call or condition that the input
-represents, not a translated Dafny predicate such as isUninterpApp. Preserve
+represents, not a translated formal-model predicate such as isUninterpApp. Preserve
 polarity and meaning: only map when the SAME supplied value is a justified
 representation of that source expression. A Boolean abstraction is a condition,
 not a source object. Do not fabricate pointers, objects, calls, field contents

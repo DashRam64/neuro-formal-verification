@@ -45,6 +45,7 @@ COPY paper/licenses/ ./paper/licenses/
 RUN python -m pip install --no-cache-dir ".[inference]" "./workflow[local]" \
     && python -c "from copilot import CopilotClient; import subprocess; subprocess.run([CopilotClient()._connection.path, '--version'], check=True)" \
     && python -m nfv.shared.config \
+    && python -c "from nfv_workflow.local import preflight; preflight('dafny'); preflight('lean')" \
     && test ! -e .git && test ! -e paper/data && test ! -e paper/results \
     && test ! -e workflow/tests && test ! -e .env \
     && nfv-workflow local --help

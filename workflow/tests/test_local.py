@@ -25,7 +25,7 @@ from nfv_workflow.general import Limits, run
 from nfv_workflow.github import Abstain
 from nfv_workflow.publish import local_comment, render
 from test_benchmark import ProofVerifier
-from test_general import Chat, fixture
+from test_general import Chat, fixture, refutation_limits
 
 ROOT = Path(__file__).parents[2]
 
@@ -112,7 +112,8 @@ class LocalTests(unittest.TestCase):
         data, claim, translation = fixture()
         data["identity"]["source_kind"] = "local-change"
         report = asyncio.run(run(data, [claim], self.directory / "evidence",
-                                 Chat([translation]), verifier=ProofVerifier()))
+                                 Chat([translation]), limits=refutation_limits(),
+                                 verifier=ProofVerifier()))
         body = local_comment(report, data)
         self.assertIn("**Input on which it fails:**", body)
         self.assertIn("**Sketch of the failure:**", body)
@@ -235,10 +236,10 @@ class LocalTests(unittest.TestCase):
                 self.assertRaisesRegex(Abstain, "Install Lean 4.19.0"):
             local.preflight("lean")
 
-    def test_backend_environment_is_validated_and_lean_benchmarks_are_explicitly_blocked(self):
+    def test_backend_environment_is_validated(self):
         def lean_audit(*args, backend=None, **kwargs):
             pass
-        for backend, message in (("other", "must be dafny or lean"), ("lean", "only --backend dafny")):
+        for backend, message in (("other", "must be dafny or lean"),):
             with self.subTest(backend=backend), patch.dict(os.environ, {"NFV_BACKEND": backend}), \
                     patch.object(cli, "audit", lean_audit), patch.object(local, "launch") as launch, \
                     redirect_stdout(io.StringIO()) as output:
@@ -407,6 +408,47 @@ class LocalTests(unittest.TestCase):
         self.assertIn("PARTIAL", body)
         self.assertNotIn("/actions/runs/", body)
         self.assertEqual(summary["evaluated"], 0)
+
+    def test_local_benchmark_freezes_each_native_backend_and_rejects_switches(self):
+        for backend in ("dafny", "lean"):
+            with self.subTest(backend=backend), \
+                    patch.object(local, "command", return_value=b'[{"Id":"sha256:trusted-image"}]'), \
+                    patch.object(local, "launch"), redirect_stdout(io.StringIO()) as output:
+                code = cli.main(["local", "--runs-dir", str(self.directory), "start",
+                                 "--benchmark", "--backend", backend, "--concurrency", "8",
+                                 "--runtime", "docker", "--model", "test-model", "--authorize-inference",
+                                 "--dataset", str(ROOT / "paper" / "data" / "nl2post_safe.json"),
+                                 "--release-sha", "a" * 40])
+            self.assertEqual(code, 0, output.getvalue())
+            directory = Path(json.loads(output.getvalue())["directory"])
+            config = local.load(directory / "run.json")
+            run = local.load(directory / "prepared" / "manifest.json")["run"]
+            self.assertEqual(benchmark.run_backend(run), backend)
+            self.assertEqual(run["backend"], config["backend"])
+            self.assertEqual(run["inference"]["reasoning_effort"], "medium")
+            with patch.object(local, "preflight") as preflight, \
+                    patch.object(local, "benchmark_shards") as shards, \
+                    patch.object(benchmark, "summarize", return_value={"completed": True}), \
+                    patch.dict(os.environ, {"NFV_BACKEND": "lean" if backend == "dafny" else "dafny"}):
+                local.execute(directory, config)
+            preflight.assert_called_once_with(backend)
+            shards.assert_called_once_with(directory, run["shards"], 8)
+            with patch.object(benchmark, "run_cases") as cases, \
+                    patch.dict(os.environ, {"NFV_BACKEND": "other"}):
+                local.benchmark_shard(directory, 0)
+                self.assertEqual(os.environ["NFV_BACKEND"], backend)
+            cases.assert_called_once()
+            switched = {**config, "backend": "lean" if backend == "dafny" else "dafny"}
+            with patch.object(local, "preflight"), \
+                    patch.object(local, "benchmark_shards") as shards, \
+                    self.assertRaisesRegex(Abstain, "configuration changed"):
+                local.execute(directory, switched)
+            shards.assert_not_called()
+            local.save(directory / "run.json", switched)
+            with patch.object(benchmark, "run_cases") as cases, \
+                    self.assertRaisesRegex(Abstain, "configuration changed"):
+                local.benchmark_shard(directory, 0)
+            cases.assert_not_called()
 
     def test_benchmark_concurrency_is_frozen_and_rejects_unsupported_scope(self):
         options = ["local", "--runs-dir", str(self.directory), "start",

@@ -10,7 +10,7 @@ Licensed under the MIT License. -->
 
 Use the trusted `nfv-workflow local` CLI, not an agent-authored proof pipeline.
 The local runtime uses the PR review engine: whole-property intent extraction,
-model-validation, Dafny verification followed by witnessed model refutation.
+model-validation, native Dafny or Lean verification followed by witnessed model refutation.
 Results are conditional MODEL refutations or model-conditional proofs, never
 confirmed source bugs or source-correctness claims.
 
@@ -44,11 +44,9 @@ the repository being inspected.
 6. Confirm the verifier backend. `--backend dafny` is the default unless
    trusted `NFV_BACKEND` selects another backend; the resolved choice is frozen
    in the local run configuration. The image also packages Lean 4.19.0 with
-   bundled Std, without Mathlib. `--backend lean` requires the separate Lean
-   PR-review integration in both launcher and worker packages; this Docker
-   branch alone does not provide that pipeline. Unsupported Lean selection
-   fails before launch, never falls back to Dafny. Do not advertise a working
-   Lean reviewer based on toolchain availability alone. Native Lean reviews
+   bundled Std, without Mathlib. Both reviews and benchmarks use the selected
+   backend's native pipeline and evidence validation; Lean never falls back to
+   Dafny. Native Lean reviews
    require `NFV_LEAN_PATH` or `lean` on PATH instead of Dafny/Z3.
 
 ## Start and return immediately
@@ -146,8 +144,11 @@ memory/CPU demand and the risk of inference rate limits.
 Repository-context collection, minimization
 and candidate-fix follow-ups remain disabled. Do not expose dataset labels or
 the scoring manifest to model requests.
-The local benchmark currently requires `--backend dafny`; Lean benchmark
-selection fails explicitly rather than reusing Dafny acceptance or scoring.
+Use `--backend lean` for native Lean verification and witnessed refutation on
+the same benchmark. The frozen manifest binds the backend, budgets and inference
+settings; each worker and the final summary reject mismatched evidence.
+These are the two supported PR-review backends; paper-only CBMC is not a local
+review or micro-benchmark backend.
 
 `result` returns `summary\report.md` and the native benchmark evidence directory.
 Failed benchmarks retain a partial summary when evidence can be validated;

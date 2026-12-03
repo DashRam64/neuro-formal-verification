@@ -108,10 +108,10 @@ class CoreTests(unittest.TestCase):
         with patch.object(config.os, "name", "posix"):
             self.assertIsInstance(config._build_msvc_env(), dict)
 
-    def test_only_paper_backends_are_registered(self):
+    def test_paper_and_lean_backends_are_registered(self):
         self.assertEqual(set(BACKENDS), {
             "dafny", "dafny-naive", "dafny-theory", "dafny-theory-lemma4",
-            "cbmc", "cbmc-theory"})
+            "cbmc", "cbmc-theory", "lean"})
         with self.assertRaises(ValueError):
             get("boogie")
         with self.assertRaises(ValueError):

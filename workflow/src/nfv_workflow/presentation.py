@@ -73,7 +73,12 @@ def validate(value, translation, bundle):
     if expression not in explanation:
         raise Abstain("Explanation must refer to the mapped source failure expression")
     # Reject model-only witness, result and helper identifiers in visible prose.
-    inputs, outputs = signature_parameters(translation["model"], translation["entry_point"])
+    if translation.get("backend") == "lean":
+        from .lean_review import parameters
+        inputs = [(item["name"], item["type"]) for item in parameters(translation)]
+        outputs = [("result", translation["result_type"])]
+    else:
+        inputs, outputs = signature_parameters(translation["model"], translation["entry_point"])
     names = {name for name, _ in inputs + outputs} | {
         item["name"] for item in translation.get("environment", [])}
     source_names = set(re.findall(r"\b[A-Za-z_]\w*\b", "\n".join(
@@ -94,6 +99,11 @@ def validate_report(report, bundle):
             or not 1 <= len(report.get("findings", [])) <= 10):
         raise Abstain("Presentation refresh requires an accepted general report and matching bundle")
     sha(bundle["identity"]["source_sha"])
+    backend = report.get("backend", "dafny")
+    if backend not in ("dafny", "lean") or any(
+            evidence.get("backend", "dafny") != backend
+            for evidence in [*report["findings"], *report.get("verified", [])]):
+        raise Abstain("Presentation report backend differs from its accepted evidence")
     for evidence in report.get("verified", []):
         validate_verification(evidence, bundle)
     ids = []

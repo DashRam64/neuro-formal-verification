@@ -16,5 +16,9 @@ class ResourcesExhausted(Abstain):
     pass
 
 
-class InferenceFailure(RuntimeError):
+class InfrastructureFailure(RuntimeError):
+    """A terminal operational failure, never a property-analysis outcome."""
+
+
+class InferenceFailure(InfrastructureFailure):
     """Provider or SDK failure, not a property-analysis outcome."""

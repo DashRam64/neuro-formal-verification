@@ -57,7 +57,7 @@ agent setup guidance is in the [NFV skill](../.github/skills/nfv-pr-review/SKILL
 ## Local commands and model configuration
 
 Use a trusted NFV checkout at the intended immutable release, Python 3.11+,
-an authenticated Copilot CLI, **Dafny 4.11.0 / Z3 4.12.1**, and the release's
+an authenticated Copilot CLI, **Dafny 4.11.0 / Z3 4.12.1** or **Lean 4.19.0**, and the release's
 `github-copilot-sdk==1.0.4`. From that checkout:
 
 ```powershell
@@ -81,8 +81,18 @@ nfv-workflow extract --bundle .nfv-work\bundle.json --model $env:NFV_MODEL --out
 nfv-workflow run --bundle .nfv-work\bundle.json --properties .nfv-work\properties.json --model $env:NFV_MODEL --out .nfv-work\evidence
 ```
 
-`run` and general `evaluate` accept `--syntax-rounds`, `--proof-rounds`,
+`run` and general `evaluate` accept `--syntax-rounds`, `--proof-rounds-verif`,
+`--proof-rounds`, `--num-refut`,
 `--verifier-timeout`, `--[no-]simplify-refutations` and `--[no-]check-fixes`.
+`run` and general `evaluate` accept `--backend dafny|lean`; an explicit
+option overrides `NFV_BACKEND`, and an unset variable defaults to Dafny. Local Lean
+discovery uses `NFV_LEAN_PATH` or `PATH`; Actions installs the checksum-pinned
+toolchain automatically. Proof repair appends tactics to the whole frozen model;
+the two-repair cap is shared across verification, domain and witness/refutation
+checks, with at most half allocated to the initial verification attempt.
+All Lean models and kernel/axiom diagnostics are retained in native `.lean` evidence.
+Optional shorter-property/candidate-fix searches remain Dafny-only.
+
 `evaluate` collects fresh source and checks an AW submission; `check` is the
 offline, restricted scalar path. Use each command's `--help` for arguments.
 
@@ -126,7 +136,7 @@ python -m pip install ".[inference]" "./workflow[local]"
 nfv-workflow local --help
 ```
 
-Native execution needs Dafny 4.11.0, bundled Z3 4.12.1 and an authenticated
+Native execution needs Dafny 4.11.0/bundled Z3 4.12.1 or Lean 4.19.0, and an authenticated
 Copilot account with access to the explicitly selected model. Containers are
 optional. The Linux amd64 dependency image includes Python, the pinned SDK,
 Dafny/Z3, Lean 4.19.0 with bundled Std, and the trusted NFV packages; CBMC is
@@ -139,12 +149,7 @@ docker run --rm --entrypoint python nfv-local:latest -m nfv.shared.config
 docker run --rm --entrypoint /opt/nfv-verifier/lean-4.19.0-linux/bin/lean nfv-local:latest --version
 ```
 
-**Backend dependency:** packaging Lean does not implement a Lean PR reviewer.
-Local `--backend lean` requires the separate core Lean and PR-review
-integrations in the installed launcher and image. This Docker branch alone
-rejects Lean reviews before launching a worker. It remains based on `dev`
-rather than importing or merging those unfinished dependencies.
-After integration, the worker passes `backend=lean` to the native reviewer,
+Local `--backend lean` selects the native Lean reviewer and benchmark pipeline,
 retains its native Lean evidence and never falls back to Dafny.
 `--backend dafny` remains the default; trusted `NFV_BACKEND` can supply the
 default when the flag is omitted. Each run freezes the resolved backend in
@@ -425,12 +430,16 @@ exceptions are isolated to the current property: the entry records a
 model-validation failure and an abstention with `failure_kind: verifier_crash`,
 then the sweep continues without retrying that entry. Native diagnostics are
 retained and summaries show the crash count. These are not proofs or refutations.
-Missing tools, invalid invocation, inference/authentication failures, memory/I/O
-failures, unrecognized tool errors and corrupt evidence remain fatal.
-The local benchmark currently supports only `--backend dafny`; Lean selection
-fails explicitly because the frozen benchmark acceptance and scoring have not
-been integrated with the Lean reviewer. A Lean binary in the image is not
-evidence of Lean benchmark support.
+Missing tools, invalid invocation, inference/authentication failures and other
+recognized infrastructure failures are recorded separately from model outcomes
+and do not prevent later benchmark entries from running. Complete sweeps with
+infrastructure failures remain visibly degraded, not successful formal verdicts.
+Invalid configuration, checkpoint I/O failures and corrupt evidence still stop
+the worker and retain a partial summary when it can be validated.
+Use `--backend dafny` or `--backend lean` for the corresponding native reviewer
+and acceptance checks. Both verifier toolchains are packaged in the image.
+The manifest freezes the backend, budgets and inference settings; workers and
+summary validation reject mismatched evidence. CBMC remains paper-only.
 
 The final output is `summary\report.md`, `summary\summary.json` and
 `benchmark-evidence\` with the native models/checkpoints. Errors retain a partial
@@ -447,6 +456,63 @@ The dependency image deliberately excludes this dataset. For Docker, add
 file for `--dataset`, with the same approved SHA for `--release-sha`.
 Ask the skill to prepare a five-entry pilot, confirm the model and billing
 account, and obtain explicit inference authorization before starting.
+## Core-runner experiments
+
+The research runner is separate from the PR-reviewer engine. For either backend,
+install the inference dependency with `python -m pip install ".[inference]"`,
+then materialize benchmark sources with `python -m paper.prepare`. Install the
+selected verifier on `PATH`, or set `NFV_DAFNY_PATH` / `NFV_Z3_PATH` for Dafny
+4.11.0 / Z3 4.12.1, or `NFV_LEAN_PATH` for Lean 4.19.0.
+
+These commands make billable model calls; use an approved model and fresh output
+files:
+
+```text
+python -m nfv.run --backend dafny --phase unbounded --model MODEL --limit 1 --out paper/new-results/dafny-verify.jsonl --no-log
+python -m nfv.run --backend lean --phase unbounded --model MODEL --limit 1 --out paper/new-results/lean-verify.jsonl --no-log
+```
+
+For either backend, `--phase refute` runs isolated refutation; use a separate
+output file. The core Lean `--phase both` path verifies first, then refutes the
+same frozen model if needed; it does not use the reviewer's additional
+domain/witness protocol. Core Dafny experiments use their own phase/search policy.
+Core and reviewer measurements are not interchangeable. Core proof repair is
+capped at two rounds; the reviewer defaults to five verification repairs and ten
+refutation repairs across five witnesses for either backend. Unsuccessful proofs
+abstain.
+See the [paper artifact](../paper/README.md) for reproduction instructions.
+
+### Manual diagnostic workflow
+
+The [manual core Lean workflow](../.github/workflows/nfv-lean-bench.yml) is a
+maintainer diagnostic, not part of client installation or the nightly reviewer
+benchmark. It runs only on explicit dispatch using the selected NFV revision,
+checksum-pinned Lean 4.19.0 and personal-credit inference through
+`COPILOT_GITHUB_TOKEN`; source checkout uses the job-scoped Actions token.
+An approved run can be dispatched with:
+
+```text
+gh workflow run nfv-lean-bench.yml --repo microsoft/neuro-formal-verification --ref dev -f entries=206 -f phase=both
+```
+
+`entries=5` selects a deterministic random pilot; `entries=10` selects five
+reference/mutant pairs. `phase=both` is ordered verification/refutation;
+`unbounded` and `refute` isolate either stage.
+The `standard` profile uses one translation attempt, three syntax rounds, two
+proof-repair rounds and 60 cumulative verifier seconds per stage; `extended`
+uses two attempts, six syntax rounds, two proof-repair rounds and 300 seconds.
+Translation attempts stop after the first validated model. Both profiles default
+to concurrency four (`1` through `24`) and 120 seconds per verifier call.
+`llm_timeout` separately bounds model responses (default 600, maximum 3600 seconds).
+Dispatching spends credits with no monetary cap.
+
+Run artifacts retain inputs, configuration, checksums, verifier version, license
+notices, raw proof evidence, usage logs and scored summaries for 30 days.
+Partial runs remain unsuccessful and count unevaluated entries as abstentions.
+Saved, validated JSONL can be continued with `nfv.lean_benchmark evaluate --resume`
+without re-evaluating completed entries. Results are not imported into the
+PR-reviewer leaderboard. Keep development run logs in Actions artifacts or
+local ignored storage, not a backend-specific results directory in the source tree.
 
 ## Nightly nfv-micro-bench
 
@@ -460,8 +526,18 @@ retained paper results are unchanged.
 
 Merge the benchmark workflows to the host's actual default branch for cron.
 Scheduled runs resolve trusted `dev` once per sweep; manual runs use the selected
-workflow revision. Runs record that immutable SHA, dataset checksum and existing
-`NFV_MODEL` and repair/time budgets; there is no separate benchmark model.
+workflow revision. Runs record that immutable SHA, dataset checksum, selected
+model, backend and existing repair/time budgets. Benchmark model/backend selection
+is separate from the PR reviewer's `NFV_MODEL` and `NFV_BACKEND`.
+
+Manual dispatch defaults to **Dafny** and selects `backend=dafny` or
+`backend=lean`. Scheduled runs cover **both backends**, using `gpt-5.6-sol`
+and all 206 entries for each; the cron time determines the backend.
+The repository variable `NFV_BENCH_BACKEND` does not select scheduled backends.
+Trusted setup installs only the selected pinned verifier: Dafny 4.11.0 with its
+bundled Z3, or Lean 4.19.0 with bundled Std. The selected backend is frozen in the
+prepared manifests, checked before each worker starts and revalidated against
+native evidence during publication. Unsupported values fail without fallback.
 
 Use the personal-credit `COPILOT_GITHUB_TOKEN` PAT. Source checkout and repository
 API operations use the job-scoped `GITHUB_TOKEN`; no release credential is needed.
@@ -472,16 +548,95 @@ No separate publication credential is needed. Missing credentials/category or
 oversized budgets fail preflight before model calls.
 
 Set **`NFV_BENCH_ENABLED=true`** to opt in. Both scheduled and manual sweeps
-require it. The schedule is **08:17 UTC daily**; dispatch defaults to all 206
-entries. A billable five-entry random pilot uses:
+require it. The schedules are **08:17 UTC daily** (Dafny) and
+**09:17 UTC daily** (Lean), both using `gpt-5.6-sol` and the standard shared
+repository repair/time budgets. Opus, GPT-6.2 and extended-budget sweeps are
+manual-only and require separate authorization. Dispatch defaults to
+`claude-opus-5.5` and all 206 entries. A billable five-entry random pilot uses:
 
 ```text
-gh workflow run nfv-micro-bench.yml --ref dev -f entries=5 --repo OWNER/REPO
+gh workflow run nfv-micro-bench.yml --ref dev -f entries=5 -f model=claude-opus-5.5 -f backend=dafny --repo OWNER/REPO
 ```
 
-Pilots report a denominator of five, not full-dataset accuracy. A full sweep
+Use `-f backend=lean` for a separately approved Lean pilot. Selecting a backend
+does not authorize inference or enable the existing schedule.
+For model/backend comparisons, pass the same `-f sample_seed=IDENTIFIER` with `entries=5`
+on each dispatch and select `-f model=APPROVED_MODEL`. Seeded pilots rank entry
+identities by a stable hash, never labels, and record the seed in run metadata;
+the seed and labels do not reach inference. Empty seeds preserve random pilots;
+full sweeps reject a seed. Use one fixed sample chosen before reading results.
+
+#### Shared budget calibration
+
+Calibrate Dafny and Lean with the same model, immutable NFV revision, sample and
+`NFV_REVIEW_BUDGETS`; change one budget dimension at a time. Fix unsupported
+representations and translation refusals before increasing proof budgets:
+extra proof repairs cannot rescue a draft that never reaches a verifier.
+Lean supports strings and bounded nested lists, optional values, products and
+tagged alternatives without changing the frozen-model or kernel-proof checks.
+Explicit refusals share its draft allowance; an identical repeated refusal
+stops rather than spending the remaining allowance on the same diagnostic.
+Distinguish these from malformed proof or witness JSON after model freezing.
+Lean retains format diagnostics and charges retries to that stage's existing
+allowance. An explicit unproved response ends only the current proof search;
+it cannot substitute for kernel-checked verification, domain or witness evidence.
+Prefer faithful transparent sequence encodings when opaque string operations
+need lemmas outside bundled Std; preserve the source language's Unicode or
+code-unit semantics rather than introducing an unsupported ASCII restriction.
+
+An efficiency candidate retains the default repair, verifier-call and
+per-property ceilings but uses two witness candidates, allocating five of the
+ten refutation repairs to each. A 480-second model timeout leaves room for slow
+responses without the historical core profile's 1,200-second allowance:
+
+```json
+{"syntax_rounds":6,"proof_rounds_verif":5,"proof_rounds":10,"num_refut":2,"verifier_timeout":60,"model_timeout":480,"entry_seconds":1800}
+```
+
+This is a calibration candidate, **not the default or a demonstrated optimum**.
+The benchmark still disables assumption minimization. A larger per-witness
+allowance can help a proof without increasing the total repair ceiling, while
+fewer witness proposals reduce possible model calls. Compare witness allocation
+and model timeout separately against the default five-witness, 240-second
+profile using approved, identically seeded pilots before combining them.
+Manual dispatch accepts this JSON in `review_budgets` for that run only; empty
+input preserves repository configuration, and schedules always use repository
+settings. Preparation validates and freezes the resolved limits before inference;
+workers use the frozen manifest. Calibration does not require changing live
+reviewer variables or other queued runs.
+Keep both backends on the same candidate; do not special-case benchmark entries
+or change source/domain fidelity to improve scores. Only completed paired
+206-entry native runs establish F1, accuracy, precision, coverage and total AIC
+for a proposed common profile. Inspect inference and threat-detection credits
+separately, retain unsuccessful calls, and do not infer dollar savings from
+repair-call counts. Pilots and historical core-runner results cannot establish
+native full-run quality or change leaderboard eligibility.
+
+The supplementary extended-budget Lean bucket for Opus 5.5 and GPT-5.6 appears
+below the official matched-budget leaderboard and uses this native reviewer profile:
+
+```json
+{"syntax_rounds":12,"proof_rounds_verif":12,"proof_rounds":12,"num_refut":1,"verifier_timeout":120,"model_timeout":1200,"entry_seconds":9000}
+```
+
+Pass it as `review_budgets` for an explicitly approved Opus or GPT-5.6 Lean sweep.
+The default-budget GPT and Dafny/Lean rankings remain unchanged. This profile
+approximates the larger allowances of the historical core Lean experiment;
+it does not reproduce that protocol's independent translation attempts or
+cumulative per-stage verifier accounting. Twelve refutation repairs target one
+fixed witness. It preserves native whole-model, domain and witness checks.
+The historical expense is not a forecast or spending cap for a new native run.
+
+Pilots report a denominator of five, not full-dataset accuracy. A default full sweep
 uses 26 shards of at most eight entries, with up to ten active six-hour workers.
-It can consume substantial personal credits; there is **no monetary cap**.
+Longer entry allowances automatically reduce the shard size, frozen in the run
+manifest, to fit 330 minutes of entry and verifier allowances per worker.
+The extended profile uses 103 two-entry shards; a single entry that cannot fit
+is rejected before inference. More shards add setup and threat-detection costs.
+The two daily sweeps can consume substantial personal credits; there is
+**no monetary cap**. Non-cancelling concurrency serializes overlapping sweeps.
+`queue: max` retains up to 100 pending runs instead of replacing an earlier
+queued run. A full queue still rejects additional runs visibly in Actions.
 Preparation requires GitHub Actions to be operational on GitHub Status, but
 cannot prevent later outages. No flag or secret is enabled by adding workflow files.
 
@@ -491,19 +646,51 @@ Accepted verification predicts **correct**, accepted witnessed refutation
 predicts **incorrect**, otherwise **abstain**. Existing proof/model-validation
 and input-domain checks apply. Labels and identifying provenance are withheld
 from model requests. Exhausted annotation repairs abstain; provider/verifier
-infrastructure failures stop the worker. This benchmark omits presentation
+infrastructure failures are recorded separately and do not stop later entries.
+They are neither formal outcomes nor abstentions. This benchmark omits presentation
 inference, repository-context collection and optional minimization/fix follow-ups.
 
-The publisher revalidates native evidence before scoring label-matching decisive
+The publisher revalidates native Dafny or Lean evidence before scoring label-matching decisive
 predictions (accuracy) and decisive predictions (coverage) over all 206 entries.
 **Precision** means accuracy among decisive results, or **N/A** if none, not
 incorrect-class precision. Unevaluated entries stay in the denominator;
 interrupted sweeps publish **PARTIAL** statistics and remain unsuccessful.
+A sweep is complete once every entry has a native outcome or a terminal
+infrastructure failure. Statistics distinguish attempted entries, evaluated
+native outcomes, infrastructure failures and entries not evaluated. Infrastructure
+failures stay in the full accuracy/coverage/F1 denominator, but are excluded from
+decisive accuracy. Complete sweeps with infrastructure failures remain visibly
+unsuccessful in Actions after statistics and evidence have been archived.
+Transient model-service errors get at most four transport attempts with the same
+request and timeout; they do not consume additional proof-repair rounds. An
+empty-response error alone is not considered transient: a provider can bill its
+entire output-token allowance without returning a choice. Such errors fail
+immediately rather than repeating the paid request or becoming a property outcome.
+Both backends and every model request 64,000 output tokens, including reasoning,
+with medium reasoning effort through the unchanged configured Copilot provider;
+the run records this request policy separately from repair/time budgets.
+The requested cap does not guarantee equivalent provider-side output limits.
+Structural failures and interruptions still leave a genuinely incomplete sweep.
+Completed checkpoints are retained, but workers do not resume
+them automatically. With explicit approval for the exact unfinished count,
+dispatch with `resume_run_id=<original-run-id>` and `resume_entries=<count>`,
+the original model/backend, and empty `review_budgets` and `sample_seed`.
+Preparation revalidates the original Actions-owned inputs and native evidence
+before spending credits. Only unfinished entries run; completed abstentions
+and terminal infrastructure failures also remain fixed.
+The reviewer release, properties and budgets stay frozen,
+while a separate pinned selector handles continuation orchestration.
+The new run retains provenance, original failures, unchanged completed reports,
+and combined original/retry usage ledgers. Interrupted continuations remain
+partial. Another continuation or sweep requires approval; this path accepts an
+original run, not an already continued run.
 Model-conditional verdicts are not source-correctness claims; original dataset
-labels are not independently proved facts.
+labels are not independently proved facts. Lean verification requires its frozen
+whole-goal proof and a separate nonempty input-domain proof; refutation requires
+the whole negation and a feasible, violating concrete witness proof.
 
 Reports retain confusion counts, abstentions, failures, timestamps, model,
-release SHA and evidence links. **AI credits (AIC)** sum per-response proxy
+backend, release SHA and evidence links. **AI credits (AIC)** sum per-response proxy
 ledger credits, including failed attempts, separately for inference and threat
 detection and combined. Missing accounting is unavailable, not zero; malformed
 usage fails. Recorded credits are not an invoice.
@@ -534,6 +721,13 @@ dashboard snapshots as new comments. Read its **newest snapshot comment**, not
 the original post, for the latest completed full run and recent runs, with metrics,
 AIC, model, UTC date, exact NFV commit and evidence links.
 Pin the Discussion manually through GitHub's Discussion menu.
+
+Dashboard and site tables expose the backend separately from the inference model;
+legacy records without a backend field are Dafny. An Actions publisher can append
+a refreshed snapshot from existing archives with
+`python -m nfv_workflow.benchmark dashboard --repository OWNER/REPO`.
+This does not rerun inference or modify historical comments. Only native reviewer
+evidence enters as `NFV`; separate core-runner experiments are not imported.
 Pilots, partial/failed scored sweeps and historical backfills cannot displace
 newer completed full runs. Failures before preparation remain in Actions.
 
@@ -560,15 +754,45 @@ publication may already have written the archive: **retry only publication**
 while evidence is available, not paid inference. Retrying a failed worker
 reruns that shard; there is no automatic best-of search.
 
-### README statistics card (GitHub Pages)
+### Leaderboard and README statistics card (GitHub Pages)
 
-The root README links a deterministic SVG to the dashboard. The separate
+The root README links a deterministic SVG to the dashboard and the
+[leaderboard](https://microsoft.github.io/neuro-formal-verification/). The separate
 `nfv-benchmark-pages.yml` workflow reads the same validated, Actions-owned monthly
-archives and uses the dashboard's latest completed full 206-entry run selection.
-Pilots, partial failures, old attempts and backfills cannot downgrade that result.
+archives. The README card uses the dashboard's latest completed full 206-entry
+run selection; the leaderboard selects best historical completed full results.
+It publishes `index.html`, `leaderboard.json` and the existing `benchmark.svg`
+in one Pages artifact. Each tool/backend/model's highest-F1 completed full run
+or successful attempt enters the ranking, with coverage then recency breaking ties.
+Its date, NFV commit and budgets remain visible. The page and downloadable data have
+no run-history listing; older runs remain in Actions and Discussion archives.
+Pilots and partial failures cannot downgrade completed full results.
+The table ranks by F1 using agreement as recall and decisive accuracy as
+precision. Raw verdict counts stay in the downloadable data; estimated USD
+cost uses 100 AIC per dollar. Only one selected result per configuration is listed.
 Missing or invalid archived statistics fail the build without deploying.
 It makes no inference calls, needs no PAT, edits no Discussions and pushes no
 repository changes. Archive statistics survive evidence-artifact expiry.
+The native Dafny/Lean PR-review track is model-conditional, not a certificate of
+whole-source equivalence or original-domain coverage. Lean records identify the
+native reviewer evidence protocol; relabeling core-runner experiments is invalid.
+Pages reads the persistent native statistics archives and has no dependency on
+local development-run bundles. Completed native Lean runs enter through the same
+archive validation and selection path as Dafny.
+Both backends must record the same complete reviewer budget: six syntax repairs,
+five verification repairs, ten refutation repairs across five witness candidates,
+60 seconds per verifier call, 240 seconds per model call and 1,800 seconds per
+program, with assumption minimization disabled. Missing or different budgets are
+ineligible for both the table and README card; their archives remain unchanged.
+The Pages command temporarily withholds Lean from HTML, downloadable JSON and
+the README card with `--hold-backend-until-merged lean=117`. It reads this
+repository's PR merge status through the GitHub API on every build; closed but
+unmerged PRs retain the hold, and inaccessible or invalid status fails the build.
+Once PR 117 merges, the next refresh restores normally eligible Lean results.
+Archives, reports and statistics are never edited by a publication hold.
+Other backends require checker integration, not just a metadata label. See
+[scoring and integration constraints](../paper/LEADERBOARD.md). New-tool submissions
+are not currently open.
 
 For `microsoft/neuro-formal-verification`, a repository administrator must enable
 **Settings > Pages > Build and deployment > Source: GitHub Actions**. The existing
@@ -580,7 +804,7 @@ Pages resource; resolve policy blocks with an administrator, not another token
 or a broader environment.
 
 Before enabling, confirm no other workflow/site owns Pages: a deployment replaces
-the entire site, not just one file. This workflow owns the card-only Pages site;
+the entire site, not just one file. This workflow owns the leaderboard and card;
 integrate other content into its artifact before sharing that site. After merging
 to `dev` and configuring Pages, activate and bootstrap without inference:
 
@@ -592,9 +816,11 @@ gh api repos/microsoft/neuro-formal-verification/pages --jq .html_url
 curl --fail https://microsoft.github.io/neuro-formal-verification/benchmark.svg
 ```
 
-The URL is **proposed until the first deployment succeeds**. Successful benchmark
-workflow completions on `dev` refresh it; relevant merged generator/workflow
-changes also refresh it. Manual dispatch rebuilds from persistent archives and
-does not restart a benchmark. GitHub image caching can delay README refreshes.
+Each benchmark workflow completion on `dev` refreshes the site, including failed
+runs with archived partial statistics. Failures before archival remain visible
+in Actions; they do not erase the last completed full result. Every push to
+`dev`, including the hold's release PR merge, also refreshes it. Manual dispatch
+rebuilds from persistent archives and does not restart a benchmark. GitHub caching can delay
+visible updates.
 To stop future deployments, set `NFV_BENCH_PAGES_ENABLED=false`; the last deployed
 card remains available until an administrator disables the site.
