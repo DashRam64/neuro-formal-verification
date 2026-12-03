@@ -316,7 +316,7 @@ class InstallerTests(unittest.TestCase):
         error, calls, _ = self.run_case(model=None)
         self.assertIsNone(error)
         self.assertIn(["gh", "variable", "set", "NFV_MODEL", "--repo", "owner/project",
-                       "--body", "claude-opus-5.5"], calls)
+                       "--body", "gpt-5.6-sol"], calls)
         self.assertIn(["gh", "variable", "get", "NFV_MODEL", "--repo", "owner/project"], calls)
 
     def test_selecting_backend_sets_and_reads_it_without_activating_or_starting_review(self):
@@ -334,12 +334,12 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse(any(call[:2] == ["git", "commit"] for call in calls))
 
     def test_explicit_model_preserves_override(self):
-        error, calls, _ = self.run_case(model="gpt-5.6-sol")
+        error, calls, _ = self.run_case(model="claude-opus-5.5")
         self.assertIsNone(error)
         self.assertIn(["gh", "variable", "set", "NFV_MODEL", "--repo", "owner/project",
-                       "--body", "gpt-5.6-sol"], calls)
+                       "--body", "claude-opus-5.5"], calls)
         self.assertNotIn(["gh", "variable", "set", "NFV_MODEL", "--repo", "owner/project",
-                          "--body", "claude-opus-5.5"], calls)
+                          "--body", "gpt-5.6-sol"], calls)
 
     def test_explicit_organization_billing_needs_no_copilot_pat(self):
         error, calls, output = self.run_case(

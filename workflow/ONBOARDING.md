@@ -9,7 +9,7 @@ for variables, and [PRIVACY](../PRIVACY) for data handling.
 
 1. **Prepare.** Install Git, GitHub CLI and Python 3.10+.
    Authenticate GitHub CLI and confirm access to the default model,
-   `claude-opus-5.5`, or choose another approved Copilot model available to your account.
+   `gpt-5.6-sol`, or choose another approved Copilot model available to your account.
    Use any coding agent (e.g. Copilot CLI).
    Start in a clean checkout of the target repository's default branch, with
    permission to manage Actions, secrets and variables. NFV releases are publicly
@@ -34,7 +34,7 @@ for variables, and [PRIVACY](../PRIVACY) for data handling.
    https://github.com/microsoft/neuro-formal-verification/blob/dev/workflow/ONBOARDING.md
 
    Target repository: OWNER/repo
-   Model: claude-opus-5.5
+   Model: gpt-5.6-sol
    Billing: pat
    Review backend: dafny
    NFV release: latest stable

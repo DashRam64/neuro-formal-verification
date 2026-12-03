@@ -45,6 +45,7 @@ resolved once to an immutable commit SHA.
 NFV releases are public and need no separate download credential. Inference uses
 the configured Copilot PAT or explicitly approved organization billing; client
 repository access and publication use the job-scoped Actions token.
+New installations default to `gpt-5.6-sol`; an explicit approved model overrides it.
 
 The workflow sources and generated locks use gh-aw **v1.2.2**. The reusable
 workers keep threat detection enabled without creating detection tracking
@@ -152,6 +153,9 @@ The Docker worker receives environment credentials, not your home directory;
 the inspected checkout is not mounted into it.
 
 Ask Copilot, replacing the PR number, SHA, backend and model:
+
+Use `gpt-5.6-sol` unless you approve another model. Local launches require an
+explicit `--model`; they do not silently inherit the coding agent's own model.
 
 > Use nfv-local to review https://github.com/OWNER/REPO/pull/NUMBER.
 > Use the launcher at ~/.local/share/nfv/APPROVED_NFV_SHA/venv/bin/nfv-workflow,

@@ -13,7 +13,7 @@ checks and the [reviewer guide](README.md) for results and limitations.
 | Variable | Default / purpose |
 |---|---|
 | `NFV_RELEASE_SHA` | Full trusted 40-character NFV commit matching both installed package pins; unset until first-install post-merge activation |
-| `NFV_MODEL` | Approved Copilot model ID; new-install default `claude-opus-5.5` |
+| `NFV_MODEL` | Approved Copilot model ID; new-install default `gpt-5.6-sol` |
 | `NFV_BACKEND` | `dafny` (default) or `lean`; selected verifier is installed automatically |
 | `NFV_REVIEW_BUDGETS` | Optional central JSON object of budget fields, shared by every reviewer backend and the nightly runner; overrides corresponding individual variables |
 | `NFV_SYNTAX_ROUNDS` | 6 repairs, maximum 20 |
