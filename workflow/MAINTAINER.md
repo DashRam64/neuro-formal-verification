@@ -275,7 +275,8 @@ separately, retain unsuccessful calls, and do not infer dollar savings from
 repair-call counts. Pilots and historical core-runner results cannot establish
 native full-run quality or change leaderboard eligibility.
 
-The separate extended-budget Lean bucket for Opus 5.5 and GPT-5.6 uses this native reviewer profile:
+The supplementary extended-budget Lean bucket for Opus 5.5 and GPT-5.6 appears
+below the official matched-budget leaderboard and uses this native reviewer profile:
 
 ```json
 {"syntax_rounds":12,"proof_rounds_verif":12,"proof_rounds":12,"num_refut":1,"verifier_timeout":120,"model_timeout":1200,"entry_seconds":9000}

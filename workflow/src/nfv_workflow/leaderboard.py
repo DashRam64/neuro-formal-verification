@@ -216,10 +216,10 @@ def render_site(data):
     if extended:
         extended_board = (
             '<section id="extended-lean" class="board"><div class="board-head">'
-            '<h2>Lean &mdash; extended budget</h2>'
-            '<span class="pill">Outside the default budget</span></div>'
-            '<p class="board-description">Separate higher-budget Opus 5.5 and GPT-5.6 results; not ranked against the '
-            'default-budget results below. Twelve draft repairs, twelve verification repairs, '
+            '<h2>Supplementary Lean results &mdash; extended budget</h2>'
+            '<span class="pill">Outside the official leaderboard</span></div>'
+            '<p class="board-description">Separate higher-budget Opus 5.5 and GPT-5.6 results; not part of the '
+            'official matched-budget leaderboard above. Twelve draft repairs, twelve verification repairs, '
             'twelve refutation repairs for one witness; 120-second verifier calls, '
             '1,200-second model calls and 9,000 seconds per entry. '
             'Native PR-reviewer evidence, not an imported core-runner experiment.</p>'
@@ -312,7 +312,6 @@ Python programs. Natural-language intent. Machine-checked model proofs.</p>
 <div class="facts"><span><strong>206</strong> Python programs</span>
 <span><strong>Dafny + Lean</strong> proof backends</span>
 <span><strong>Nightly</strong> refresh</span></div></header>
-{extended_board}
 <section id="leaderboard" class="board"><div class="board-head"><h2>Matched-budget leaderboard</h2>
 <span class="pill">Best historical &middot; F1</span></div>
 <p class="board-description">{escape(data["selection"])} One result per configuration.
@@ -326,6 +325,7 @@ Rankings use F1, then coverage and recency. All entries use the full benchmark.<
 proofs of source correctness or confirmed source bugs. Entries use the PR-reviewer pipeline;
 matching budgets do not establish equivalent source modeling across commits or backends.
 Expand Details for provenance.</p>
+{extended_board}
 <details id="metrics" class="methodology"><summary>About the benchmark &amp; scoring</summary>
 <p>206 Python programs, their docstrings and complete supplied postconditions.
 Inherited correct/incorrect labels are not independently proved ground truth.
@@ -347,7 +347,7 @@ missing accounting is unavailable, not zero.</p>
 {link(home + "/blob/dev/paper/DATA_PROVENANCE.md", "attribution")}.</p>
 <p>Best historical scores may come from older NFV versions. Pilots, incomplete runs and independent
 verification/refutation sweeps are excluded. Only native Dafny/Lean PR-reviewer results are ranked;
-core-runner experiments are not imported. The separate extended-budget Lean bucket above is
+core-runner experiments are not imported. The supplementary extended-budget Lean section is
 explicitly outside the default budget and never displaces a default-budget result.
 The matched-budget ranking requires both backends to record:
 six syntax repairs, five verification repairs, ten refutation repairs across five witness candidates,

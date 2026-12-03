@@ -164,7 +164,7 @@ class LeaderboardTests(unittest.TestCase):
         html = (self.directory / "site/index.html").read_text(encoding="utf-8")
         self.assertNotIn('<tr data-backend="lean">', html)
 
-    def test_extended_lean_models_are_separate_above_unchanged_default_ranking(self):
+    def test_extended_lean_models_are_supplementary_below_unchanged_default_ranking(self):
         default = self.record()
         extended, url = self.record(124, "claude-opus-5.5", correct=90)
         extended["run"].update(backend="lean", evidence_protocol=benchmark.LEAN_EVIDENCE_PROTOCOL,
@@ -177,8 +177,10 @@ class LeaderboardTests(unittest.TestCase):
         self.assertEqual(data["leaderboard"], self.data([default])["leaderboard"])
         self.assertEqual([r["run"]["run_id"] for r in data["extended_leaderboard"]], ["124", "125"])
         html = leaderboard.render_site(data)
-        self.assertLess(html.index('id="extended-lean"'), html.index('<section id="leaderboard"'))
-        self.assertIn("Outside the default budget", html)
+        self.assertLess(html.index("</section>", html.index('<section id="leaderboard"')),
+                        html.index('id="extended-lean"'))
+        self.assertIn("Supplementary Lean results", html)
+        self.assertIn("Outside the official leaderboard", html)
         self.assertEqual(extended, original)
         for mutate in (lambda r: r["run"].update(model="gpt-6.2-sol"),
                        lambda r: r["run"].update(backend="dafny"),
