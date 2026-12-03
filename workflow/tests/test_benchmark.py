@@ -973,6 +973,24 @@ class BenchmarkTests(unittest.TestCase):
         self.assertIsNone(summary["recorded_usage"]["nano_aiu"])
         self.assertIn("nano_aiu=unavailable", benchmark.render(summary))
 
+    def test_local_sdk_credits_accept_float_nano_units_and_require_every_response(self):
+        directory = self.write_shard(0)
+        key = cli.load(directory / "results.json")["rows"][0]["id"]
+        transcript = directory / key / "model-transcript.json"
+        cli.save(transcript, [{"api_calls": 1, "nano_aiu": 1250000000.5},
+                              {"api_calls": 1, "nano_aiu": 2500000000}])
+        summary = benchmark.summarize(self.prepared, self.evidence, self.directory / "stats")
+        self.assertEqual(summary["recorded_usage"]["nano_aiu"], 3750000000.5)
+        summary["run"]["execution"] = "local"
+        self.assertIn("not an invoice):** 3.75000", benchmark.render(summary))
+        for value in (None, True, -1.0, float("inf"), float("nan")):
+            with self.subTest(value=value):
+                cli.save(transcript, [{"nano_aiu": 1250000000.5}, {"nano_aiu": value}])
+                partial = benchmark.summarize(self.prepared, self.evidence, self.directory / "stats")
+                self.assertIsNone(partial["recorded_usage"]["nano_aiu"])
+                partial["run"]["execution"] = "local"
+                self.assertIn("not an invoice):** unavailable", benchmark.render(partial))
+
     def write_credit_usage(self, shard=0, inference=(1.25, 2.5), detection=(0.5,)):
         directory = self.directory / "usage" / f"{shard:08x}-usage"
         for stage, values in (("agent", inference), ("detection", detection)):

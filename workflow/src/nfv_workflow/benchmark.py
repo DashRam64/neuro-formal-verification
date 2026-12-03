@@ -512,7 +512,10 @@ def summarize(prepared, evidence, output, workers_succeeded=True, usage_director
                 responses += 1
                 for field in USAGE_FIELDS:
                     value = response.get(field)
-                    if type(value) is int and value >= 0:
+                    valid = type(value) is int and value >= 0
+                    if field == "nano_aiu" and type(value) is float:
+                        valid = math.isfinite(value) and value >= 0
+                    if valid:
                         usage[field] += value
                         observed_usage[field] += 1
     for key, case in expected.items():
@@ -632,6 +635,11 @@ def render(summary):
             lines += [f"**Incomplete credit accounting:** {credits['shards_observed']}/{credits['shards_expected']} "
                       f"shard artifacts; recorded subtotal={amount(credits['recorded_subtotal'])} AIC. "
                       "Missing credits are unavailable, not zero.", ""]
+    elif local:
+        nano_aiu = (summary.get("recorded_usage") or {}).get("nano_aiu")
+        amount = "unavailable" if nano_aiu is None else f"{nano_aiu / 1e9:.5f}"
+        lines += [f"**Recorded inference AI credits (AIC; not an invoice):** {amount}.",
+                  "Source: per-response Copilot SDK credit usage; missing values are unavailable, not zero.", ""]
     if summary["abstention_reasons"]:
         lines += ["| Abstention reason | Entries |", "|---|---:|"]
         lines += [f"| {text(reason)} | {count} |" for reason, count in sorted(summary["abstention_reasons"].items())]

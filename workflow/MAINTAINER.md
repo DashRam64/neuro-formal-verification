@@ -445,7 +445,10 @@ The final output is `summary\report.md`, `summary\summary.json` and
 `benchmark-evidence\` with the native models/checkpoints. Errors retain a partial
 summary when native evidence can be validated. Interrupted/cancelled runs
 cannot be returned as completed results. Proxy AI-credit accounting is not
-available locally; recorded model usage is not an invoice or a monetary cap.
+available locally. Reports separately sum per-response SDK credit usage when
+every recorded response supplies it, accepting integer or floating-point
+nano-credit values. Missing or invalid values remain unavailable, not zero.
+Recorded model usage is not an invoice or a monetary cap.
 No GitHub publication or nightly dashboard update occurs.
 
 An NFV checkout is not required: ask the setup agent to download the unchanged
