@@ -330,6 +330,21 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(manifest["run"], run)
         self.assertFalse(limits.minimize_assumptions)
 
+    def test_long_entry_budgets_use_smaller_snapshot_bound_shards(self):
+        limits = Limits(syntax_rounds=12, proof_rounds_verif=12, proof_rounds=12,
+                        num_refut=1, verifier_timeout=120, model_timeout=1200, entry_seconds=9000)
+        prepared = self.directory / "extended-inputs"
+        run = benchmark.prepare(self.dataset, prepared, RELEASE, "claude-opus-5.5",
+                                REPO, 1, 1, limits, backend="lean")
+        manifest, inputs = benchmark.prepared_cases(prepared)
+        self.assertEqual((run["shard_size"], run["shards"], len(inputs)), (2, 103, 206))
+        self.assertLessEqual(run["shard_size"] * (9000 + 3 * 120), 330 * 60)
+        self.assertEqual(len(cli.load(prepared / "shards/102.json")["cases"]), 2)
+        manifest["run"]["shard_size"] = 8
+        cli.save(prepared / "manifest.json", manifest)
+        with self.assertRaisesRegex(Abstain, "shard size"):
+            benchmark.prepared_cases(prepared)
+
     def test_central_budgets_are_identical_and_snapshot_bound_for_both_backends(self):
         configured = {"proof_rounds": 11, "proof_rounds_verif": 7, "num_refut": 3,
                       "model_timeout": 300, "entry_seconds": 1500}
@@ -473,7 +488,7 @@ class BenchmarkTests(unittest.TestCase):
                 benchmark.prepared_cases(prepared)
 
     def test_invalid_configuration_fails_before_preparing_cases(self):
-        for limits, model, release in ((Limits(entry_seconds=3600), "test-model", RELEASE),
+        for limits, model, release in ((Limits(entry_seconds=20000), "test-model", RELEASE),
                                        (Limits(), "", RELEASE), (Limits(), "bad\nmodel", RELEASE),
                                        (Limits(), "test-model", "dev")):
             with self.subTest(limits=limits, model=model, release=release), self.assertRaises(Abstain):

@@ -275,8 +275,27 @@ separately, retain unsuccessful calls, and do not infer dollar savings from
 repair-call counts. Pilots and historical core-runner results cannot establish
 native full-run quality or change leaderboard eligibility.
 
-Pilots report a denominator of five, not full-dataset accuracy. A full sweep
+The supplementary extended-budget Lean bucket for Opus 5.5 and GPT-5.6 appears
+below the official matched-budget leaderboard and uses this native reviewer profile:
+
+```json
+{"syntax_rounds":12,"proof_rounds_verif":12,"proof_rounds":12,"num_refut":1,"verifier_timeout":120,"model_timeout":1200,"entry_seconds":9000}
+```
+
+Pass it as `review_budgets` for an explicitly approved Opus or GPT-5.6 Lean sweep.
+The default-budget GPT and Dafny/Lean rankings remain unchanged. This profile
+approximates the larger allowances of the historical core Lean experiment;
+it does not reproduce that protocol's independent translation attempts or
+cumulative per-stage verifier accounting. Twelve refutation repairs target one
+fixed witness. It preserves native whole-model, domain and witness checks.
+The historical expense is not a forecast or spending cap for a new native run.
+
+Pilots report a denominator of five, not full-dataset accuracy. A default full sweep
 uses 26 shards of at most eight entries, with up to ten active six-hour workers.
+Longer entry allowances automatically reduce the shard size, frozen in the run
+manifest, to fit 330 minutes of entry and verifier allowances per worker.
+The extended profile uses 103 two-entry shards; a single entry that cannot fit
+is rejected before inference. More shards add setup and threat-detection costs.
 The three daily sweeps can consume substantial personal credits; there is
 **no monetary cap**. Non-cancelling concurrency serializes overlapping sweeps.
 `queue: max` retains up to 100 pending runs instead of replacing an earlier

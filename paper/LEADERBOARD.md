@@ -21,7 +21,7 @@ bugs or proofs of source correctness. Source mappings are provenance, not proof
 of semantic equivalence.
 
 Only completed 206-entry native PR-reviewer runs with matching recorded budgets
-enter the ranking, for either backend: six syntax repairs, five verification
+enter the default ranking, for either backend: six syntax repairs, five verification
 repairs, ten refutation repairs across five witness candidates, 60 seconds per
 verifier call, 240 seconds per model call and 1,800 seconds per program, with
 assumption minimization disabled. Missing or different budgets are ineligible,
@@ -32,7 +32,7 @@ Scores are never aggregated across runs or attempts. Partial runs,
 interrupted attempts and pilots cannot displace that result. The selected date, NFV commit
 and budgets remain visible; best historical scores do not measure only the
 latest implementation.
-The page and downloadable data retain only one selected result per
+The page and downloadable data retain only one selected default-budget result per
 tool/backend/model configuration, with no run-history listing. Older runs,
 pilots and failures remain in Actions and the persistent Discussion archives.
 Raw verdict counts remain available in the downloadable data and linked
@@ -45,6 +45,18 @@ Such runs retain a failed Actions status even after publishing complete statisti
 New runs record a shared request policy of 64,000 output tokens, including
 reasoning, at medium effort through the configured Copilot provider. Requested
 headroom does not establish that different providers honor the same output limit.
+
+An **extended-budget Lean bucket for Opus 5.5 and GPT-5.6** appears below the official default ranking when a
+completed native run matches its separately recorded profile: twelve draft
+repairs, twelve verification repairs, twelve refutation repairs for one witness,
+120 seconds per verifier call, 1,200 seconds per model call and 9,000 seconds per
+entry, with assumption minimization disabled. Each model's best full run is selected by
+the same F1, coverage and recency rules, but never displaces a default-budget
+result. The bucket is explicitly supplementary, outside the official leaderboard
+and default budget; the download keeps
+it separately under `extended_leaderboard` and records `extended_review_budgets`.
+This is not an import of the historical core-runner experiment or a guarantee of
+equivalent modeling, proof search or cost.
 
 Ranking uses **F1**, then decisive coverage and recency. For this benchmark,
 **recall = agreement** with inherited labels over all 206 entries and
@@ -90,6 +102,59 @@ independently replayed. Actions is unsuccessful because infrastructure failures
 occurred, not because the sweep was interrupted. The 26 response-usage ledgers
 record 4,184.73278 AIC; recorded usage is not an invoice or a guarantee of
 accounting for an aborted request without a final usage event.
+
+### Native Lean budget comparison
+
+These completed native sweeps use the frozen dataset and recorded 64k/medium
+request policy. The two extended runs share reviewer revision
+`700d3bcce381407ff4150adfc777dbf293e8bc0f`; the two default GPT runs share
+`c514951f72b7a240dbc240373e54f32d329177d4`.
+
+| Model / statistics | Budget | F1 | Accuracy | Precision | Coverage | Infra failures | Recorded est. USD |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Opus 5.5](https://github.com/microsoft/neuro-formal-verification/discussions/111#discussioncomment-20094858) | Extended | 81.72% | 73.79% | 91.57% | 80.58% | 3 | $64.85 |
+| [GPT-5.6](https://github.com/microsoft/neuro-formal-verification/discussions/111#discussioncomment-20096860) | Extended | 71.81% | 58.74% | 92.37% | 63.59% | 0 | $39.86 |
+| [GPT-6.2](https://github.com/microsoft/neuro-formal-verification/discussions/111#discussioncomment-20092521) | Default | 66.27% | 53.88% | 86.05% | 62.62% | 0 | $12.84 |
+| [GPT-5.6](https://github.com/microsoft/neuro-formal-verification/discussions/111#discussioncomment-20093402) | Default | 66.25% | 51.46% | 92.98% | 55.34% | 0 | $26.50 |
+
+Every sweep settled all 206 entries with none unfinished. Native acceptance
+records, case-bound infrastructure failures and all expected response-usage
+ledgers were independently replayed against the published statistics; this was
+evidence validation, not fresh local Lean kernel execution. Extended Opus records
+6,484.83114 AIC, extended GPT-5.6 3,986.24872 AIC, default GPT-6.2 1,283.52825 AIC
+and default GPT-5.6 2,650.46428 AIC, including inference and threat detection.
+The extended profile improves GPT-5.6 F1 by 5.56 percentage points in these runs,
+but Opus F1 is 0.91 points below its default-budget reference above. Different
+runs and reviewer revisions do not isolate the causal effect of budget.
+
+The following diagnostic counts contrast these extended runs with the selected
+default-budget Dafny/Lean runs. Infrastructure failures are separate from
+abstentions; validation failures include translation and witness acceptance,
+not solely Lean type errors.
+
+| Model / backend | Budget | Validation failures | Proof search exhausted | Abstentions | Infra failures |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Opus 5.5 / Dafny | Default | 10 | 10 | 20 | 0 |
+| Opus 5.5 / Lean | Default | 25 | 2 | 27 | 5 |
+| Opus 5.5 / Lean | Extended | 35 | 2 | 37 | 3 |
+| GPT-5.6 / Dafny | Default | 30 | 13 | 43 | 0 |
+| GPT-5.6 / Lean | Default | 78 | 14 | 92 | 0 |
+| GPT-5.6 / Lean | Extended | 66 | 9 | 75 | 0 |
+| GPT-6.2 / Dafny | Default | 70 | 6 | 76 | 0 |
+| GPT-6.2 / Lean | Default | 75 | 2 | 77 | 0 |
+
+Extended Opus's 35 validation failures comprise 23 translation refusals
+(10 primarily floating-point semantics, 10 dynamic list element types and
+three Unicode semantics) and 12 invalid witness responses (eight malformed JSON,
+four non-concrete values). Its other two abstentions exhausted proof search.
+Extended GPT-5.6 has 65 translation refusals, one failure to establish a feasible
+input for the frozen domain, and nine proof-search abstentions. These are
+recorded diagnostics, not proofs that faithful modeling is impossible.
+The other runs' broad validation counts do not establish the same detailed causes.
+Default comparison run IDs are `46723838807` (Opus/Dafny), `46968712157`
+(Opus/Lean), `46723840141` (GPT-5.6/Dafny), `46981267011` (GPT-5.6/Lean),
+`46723839122` (GPT-6.2/Dafny) and `46981259410` (GPT-6.2/Lean); their statistics
+remain linked from the leaderboard archives.
 
 ## Tool integrations
 

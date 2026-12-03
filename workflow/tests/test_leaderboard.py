@@ -164,6 +164,48 @@ class LeaderboardTests(unittest.TestCase):
         html = (self.directory / "site/index.html").read_text(encoding="utf-8")
         self.assertNotIn('<tr data-backend="lean">', html)
 
+    def test_extended_lean_models_are_supplementary_below_unchanged_default_ranking(self):
+        default = self.record()
+        extended, url = self.record(124, "claude-opus-5.5", correct=90)
+        extended["run"].update(backend="lean", evidence_protocol=benchmark.LEAN_EVIDENCE_PROTOCOL,
+                               limits=copy.deepcopy(leaderboard.EXTENDED_REVIEW_BUDGETS))
+        gpt, gpt_url = self.record(125, "gpt-5.6-sol", correct=85)
+        gpt["run"].update(backend="lean", evidence_protocol=benchmark.LEAN_EVIDENCE_PROTOCOL,
+                          limits=copy.deepcopy(leaderboard.EXTENDED_REVIEW_BUDGETS))
+        original = copy.deepcopy(extended)
+        data = self.data([default, (extended, url), (gpt, gpt_url)])
+        self.assertEqual(data["leaderboard"], self.data([default])["leaderboard"])
+        self.assertEqual([r["run"]["run_id"] for r in data["extended_leaderboard"]], ["124", "125"])
+        html = leaderboard.render_site(data)
+        self.assertLess(html.index("</section>", html.index('<section id="leaderboard"')),
+                        html.index('id="extended-lean"'))
+        self.assertIn("Supplementary Lean results", html)
+        self.assertIn("Outside the official leaderboard", html)
+        self.assertEqual(extended, original)
+        for mutate in (lambda r: r["run"].update(model="gpt-6.2-sol"),
+                       lambda r: r["run"].update(backend="dafny"),
+                       lambda r: r["run"]["limits"].update(model_timeout=1199),
+                       lambda r: r.update(completed=False, errors=["Interrupted"])):
+            with self.subTest(mutation=mutate):
+                rejected = copy.deepcopy(extended)
+                mutate(rejected)
+                self.assertEqual(self.data([(rejected, url)])["extended_leaderboard"], [])
+
+    def test_extended_best_run_does_not_change_default_badge(self):
+        default = self.record()
+        extended, url = self.record(124, "claude-opus-5.5", day=14, correct=90)
+        extended["run"].update(backend="lean", evidence_protocol=benchmark.LEAN_EVIDENCE_PROTOCOL,
+                               limits=copy.deepcopy(leaderboard.EXTENDED_REVIEW_BUDGETS))
+        partial = copy.deepcopy(extended)
+        partial.update(completed=False, errors=["Interrupted"])
+        records = [default, (extended, url), (partial, url)]
+        with patch.object(benchmark, "archived_statistics", return_value=([], {}, records, set(), [])), \
+                patch.object(benchmark, "write_card") as card:
+            leaderboard.build_site(None, REPO, self.dataset, self.directory / "site")
+        self.assertEqual(card.call_args.args[0], [default])
+        data = json.loads((self.directory / "site/leaderboard.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(data["extended_leaderboard"]), 1)
+
     def test_every_recorded_budget_must_match_for_both_backends(self):
         for backend in ("dafny", "lean"):
             for field in ("syntax_rounds", "proof_rounds", "proof_rounds_verif", "num_refut",

@@ -97,6 +97,13 @@ def make_case(entry, release, repo):
     return {"id": "case-" + uuid.uuid4().hex, "bundle": bundle, "properties": [proposal]}
 
 
+def shard_size(limits):
+    size = min(SHARD_SIZE, 330 * 60 // (limits.entry_seconds + 3 * limits.verifier_timeout))
+    if size < 1:
+        raise Abstain("PR-review time limits exceed the benchmark worker's six-hour job budget")
+    return size
+
+
 def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None, *, count=TOTAL,
             sample_seed="", backend="dafny"):
     release, repo = sha(release), repository(repo)
@@ -113,15 +120,14 @@ def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None,
     if not all(re.fullmatch(r"[1-9]\d*", str(value)) for value in (run_id, attempt)):
         raise Abstain("Expected positive Actions run and attempt IDs")
     limits = replace(limits or audit_limits(), minimize_assumptions=False)
-    if SHARD_SIZE * (limits.entry_seconds + 3 * limits.verifier_timeout) > 330 * 60:
-        raise Abstain("PR-review time limits exceed the benchmark worker's six-hour job budget")
+    size = shard_size(limits)
     data = load(dataset)
     entries = data["entries"]
     if (data.get("total") != TOTAL or len(entries) != TOTAL
             or len({entry["entry_id"] for entry in entries}) != TOTAL
             or Counter(entry["label"] for entry in entries) != {"correct": 103, "incorrect": 103}):
         raise Abstain("Expected the frozen 206-entry, 103/103 nfv-micro-bench dataset")
-    shards = math.ceil(count / SHARD_SIZE)
+    shards = math.ceil(count / size)
     run = {"repository": repo, "run_id": str(run_id), "sweep_id": f"{run_id}-{attempt}",
            "release_sha": release, "model": model, "limits": asdict(limits),
            "dataset_sha256": hashlib.sha256(Path(dataset).read_bytes()).hexdigest(),
@@ -129,6 +135,8 @@ def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None,
            "started_at": now(), "total": count, "shards": shards, "billing": "personal-pat"}
     from .chat import inference_policy
     run["inference"] = inference_policy()
+    if size != SHARD_SIZE:
+        run["shard_size"] = size
     if backend == "lean":
         run["evidence_protocol"] = LEAN_EVIDENCE_PROTOCOL
     # Frozen dataset order alternates reference/mutant; do not expose that order.
@@ -146,7 +154,7 @@ def prepare(dataset, output, release, model, repo, run_id, attempt, limits=None,
     manifest = {"schema": 1, "run": run, "cases": []}
     for shard in range(shards):
         cases = []
-        for entry in entries[shard * SHARD_SIZE:(shard + 1) * SHARD_SIZE]:
+        for entry in entries[shard * size:(shard + 1) * size]:
             case = make_case(entry, release, repo)
             cases.append(case)
             manifest["cases"].append({"id": case["id"], "entry_id": entry["entry_id"],
@@ -170,7 +178,10 @@ def prepared_cases(directory):
     total = run["total"]
     if type(total) is not int or total not in ENTRY_COUNTS:
         raise Abstain("Invalid benchmark entry count")
-    shards = math.ceil(total / SHARD_SIZE)
+    size = run.get("shard_size", SHARD_SIZE)
+    if type(size) is not int or size != shard_size(limits):
+        raise Abstain("Benchmark shard size disagrees with its frozen time limits")
+    shards = math.ceil(total / size)
     if (manifest.get("schema") != 1 or run["shards"] != shards
             or limits.minimize_assumptions is not False or len(cases) != total
             or len({case["id"] for case in cases}) != total
@@ -184,7 +195,7 @@ def prepared_cases(directory):
     for shard in range(shards):
         payload = load(directory / "shards" / f"{shard}.json")
         if (payload.get("schema") != 1 or payload["run"] != run or payload["shard"] != shard
-                or len(payload["cases"]) != min(SHARD_SIZE, total - shard * SHARD_SIZE)):
+                or len(payload["cases"]) != min(size, total - shard * size)):
             raise Abstain("Benchmark shard disagrees with its frozen run")
         for case in payload["cases"]:
             key = case["id"]
