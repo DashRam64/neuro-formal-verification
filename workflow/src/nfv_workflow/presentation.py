@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+from pathlib import Path
 import re
 
 from . import read_prompt
@@ -39,6 +40,20 @@ def anchors(value, bundle):
             raise Abstain("Presentation source excerpt differs from captured snapshot")
         excerpts.append(excerpt)
     return excerpts
+
+
+def model_only_identifiers(translation, bundle):
+    if translation.get("backend") == "lean":
+        from .lean_review import parameters
+        inputs = [(item["name"], item["type"]) for item in parameters(translation)]
+        outputs = [("result", translation["result_type"])]
+    else:
+        inputs, outputs = signature_parameters(translation["model"], translation["entry_point"])
+    names = {name for name, _ in inputs + outputs} | {
+        item["name"] for item in translation.get("environment", [])}
+    source_names = set(re.findall(r"\b[A-Za-z_]\w*\b", "\n".join(
+        record["text"] for record in bundle["sources"].values())))
+    return names - source_names
 
 
 def validate(value, translation, bundle):
@@ -73,20 +88,10 @@ def validate(value, translation, bundle):
     if expression not in explanation:
         raise Abstain("Explanation must refer to the mapped source failure expression")
     # Reject model-only witness, result and helper identifiers in visible prose.
-    if translation.get("backend") == "lean":
-        from .lean_review import parameters
-        inputs = [(item["name"], item["type"]) for item in parameters(translation)]
-        outputs = [("result", translation["result_type"])]
-    else:
-        inputs, outputs = signature_parameters(translation["model"], translation["entry_point"])
-    names = {name for name, _ in inputs + outputs} | {
-        item["name"] for item in translation.get("environment", [])}
-    source_names = set(re.findall(r"\b[A-Za-z_]\w*\b", "\n".join(
-        record["text"] for record in bundle["sources"].values())))
     visible = explanation + " " + " ".join(
         item.get("expression", item.get("label", "")) + " " + item.get("reason", "")
         for item in value["inputs"].values())
-    if (names - source_names) & set(re.findall(r"\b[A-Za-z_]\w*\b", visible)):
+    if model_only_identifiers(translation, bundle) & set(re.findall(r"\b[A-Za-z_]\w*\b", visible)):
         raise Abstain("Presentation exposes model-only predicates or result names")
     return value
 
@@ -167,15 +172,24 @@ def source_windows(finding, bundle):
     return sources
 
 
-async def refresh(report, bundle, chat, timeout=240):
+async def refresh(report, bundle, chat, timeout=240, *, output=None):
     """One bounded tool-free call per accepted finding; no repairs or proof reruns."""
-    from .general import json_answer
+    from .general import json_answer, save
+    from .outcomes import InferenceFailure
     from .source_context import check_request
 
     validate_report(report, bundle)
     if not 1 <= timeout <= 600:
         raise Abstain("Presentation timeout must be 1..600 seconds")
     system = read_prompt("presentation_prompt.txt")
+    transcript = {"schema": 1, "kind": "source-presentation-attempt", "completed": False,
+                  "report_sha256": digest(report), "bundle_sha256": digest(bundle), "calls": []}
+
+    def checkpoint():
+        if output is not None:
+            save(Path(output) / "presentation-transcript.json", transcript)
+
+    checkpoint()
     results, calls = {}, []
     for finding in report["findings"]:
         translation = finding["translation"]
@@ -184,6 +198,10 @@ async def refresh(report, bundle, chat, timeout=240):
             "identity": bundle["identity"], "claim": finding["candidate"],
             "translation": {key: value for key, value in translation.items() if key != "presentation"},
             "source_map": finding["source_map"],
+            "presentation_constraints": {
+                "model_only_identifiers": sorted(model_only_identifiers(translation, bundle)),
+                "input_expression_rule": "Copy a source expression, not its concrete witness value.",
+            },
             "retained_assumptions": finding["retained_assumptions"],
             "sources": sources,
             "source_scope": "Captured entry and accepted source anchors with nearby rows; unrelated file lines omitted.",
@@ -192,18 +210,41 @@ async def refresh(report, bundle, chat, timeout=240):
         }
         prompt = json.dumps(context)
         check_request(system, prompt, "Source presentation")
-        response = await chat.ask(system, prompt, timeout=timeout)
-        value = json_answer(response.text)
-        validate(value, translation, bundle)
         identity = finding["candidate"]["id"]
-        results[identity] = copy.deepcopy(value)
-        call = {"finding_id": identity, "presentation_sha256": digest(value)}
+        attempt = {"finding_id": identity, "status": "requesting",
+                   "request_sha256": hashlib.sha256((system + "\0" + prompt).encode()).hexdigest()}
+        transcript["calls"].append(attempt)
+        checkpoint()
+        try:
+            response = await chat.ask(system, prompt, timeout=timeout)
+        except (InferenceFailure, TimeoutError) as exc:
+            attempt.update(status="failed", diagnostic=str(exc) or type(exc).__name__)
+            checkpoint()
+            raise
+        attempt.update(status="received", response=response.text,
+                       response_sha256=hashlib.sha256(response.text.encode()).hexdigest())
         for name in ("model", "input_tokens", "output_tokens", "api_calls", "nano_aiu"):
             if hasattr(response, name):
-                call[name] = getattr(response, name)
+                attempt[name] = getattr(response, name)
+        checkpoint()
+        try:
+            value = json_answer(response.text)
+            validate(value, translation, bundle)
+        except (json.JSONDecodeError, Abstain) as exc:
+            diagnostic = str(exc) or type(exc).__name__
+            attempt.update(status="rejected", diagnostic=diagnostic)
+            checkpoint()
+            raise Abstain("Source presentation rejected: " + diagnostic) from exc
+        results[identity] = copy.deepcopy(value)
+        attempt.update(status="validated", presentation_sha256=digest(value))
+        checkpoint()
+        call = {key: value for key, value in attempt.items()
+                if key not in ("status", "response", "request_sha256")}
         calls.append(call)
     artifact = {"schema": 1, "kind": "source-presentation",
                 "report_sha256": digest(report), "bundle_sha256": digest(bundle),
                 "findings": results, "provenance": {"method": "tool-free-agent", "calls": calls}}
     validate_artifact(artifact, report, bundle)
+    transcript["completed"] = True
+    checkpoint()
     return artifact

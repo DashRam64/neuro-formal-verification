@@ -16,7 +16,7 @@ from test_general import Chat, FailingVerifier, fixture, refutation_limits
 from nfv_workflow import cli
 from nfv_workflow.general import Limits, run
 from nfv_workflow.github import Abstain
-from nfv_workflow.presentation import refresh, source_windows, validate, validate_artifact
+from nfv_workflow.presentation import digest, refresh, source_windows, validate, validate_artifact
 from nfv_workflow.publish import render
 
 
@@ -72,10 +72,10 @@ class PresentationTests(unittest.TestCase):
         async def saved_run(bundle, proposals, out, model, limits):
             (out / "report.json").write_text(json.dumps(report), encoding="utf-8")
             return report
-        async def agent_refresh(saved_report, bundle, model, timeout):
+        async def agent_refresh(saved_report, bundle, model, timeout, *, output=None):
             if responses is None:
                 raise AssertionError("Unexpected presentation inference")
-            return await refresh(saved_report, bundle, Chat(responses), timeout)
+            return await refresh(saved_report, bundle, Chat(responses), timeout, output=output)
         with patch.dict(os.environ, {
             "NFV_BUNDLE": str(bundle_path), "NFV_OUT": str(output), "NFV_MODEL": "approved-model",
             "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "local/synthetic",
@@ -189,6 +189,92 @@ class PresentationTests(unittest.TestCase):
         body = render(report, self.bundle, self.url, presentation=artifact)
         self.assertIn("**Input on which it fails:** `n = 2`", body)
         self.assertNotIn(self.translation["explanation"], body)
+
+    def test_refresh_retains_rejected_raw_responses_without_retrying_or_changing_evidence(self):
+        class RawChat(Chat):
+            async def ask(self, system, prompt, timeout):
+                response = await super().ask(system, prompt, timeout)
+                response.text = json.loads(response.text)
+                return response
+
+        report, verifier = self.report()
+        before = copy.deepcopy((report, self.bundle, verifier.operations))
+        invalid = copy.deepcopy(self.value)
+        invalid["inputs"]["n"]["expression"] = "2"
+        for index, raw in enumerate((json.dumps(self.value) + "\n" + json.dumps(self.value),
+                                     json.dumps(invalid))):
+            output = self.directory / f"rejected-{index}"
+            chat = RawChat([raw])
+            with self.assertRaisesRegex(Abstain, "Source presentation rejected"):
+                asyncio.run(refresh(report, self.bundle, chat, output=output))
+            transcript = json.loads((output / "presentation-transcript.json").read_text())
+            self.assertFalse(transcript["completed"])
+            self.assertEqual(transcript["report_sha256"], digest(report))
+            self.assertEqual(transcript["bundle_sha256"], digest(self.bundle))
+            self.assertEqual(len(transcript["calls"]), 1)
+            self.assertEqual(transcript["calls"][0]["response"], raw)
+            self.assertEqual(transcript["calls"][0]["status"], "rejected")
+            self.assertTrue(transcript["calls"][0]["diagnostic"])
+            if index == 0:
+                self.assertIn("Extra data", transcript["calls"][0]["diagnostic"])
+            self.assertEqual(len(chat.prompts), 1)
+            self.assertEqual((report, self.bundle, verifier.operations), before)
+            self.assertFalse((output / "presentation.json").exists())
+
+    def test_inference_failure_keeps_an_incomplete_presentation_attempt(self):
+        from nfv_workflow.outcomes import InferenceFailure
+        report, _ = self.report()
+        chat = Chat([])
+        with patch.object(chat, "ask", side_effect=InferenceFailure("Provider unavailable")):
+            with self.assertRaisesRegex(InferenceFailure, "Provider unavailable"):
+                asyncio.run(refresh(report, self.bundle, chat, output=self.directory))
+        transcript = json.loads((self.directory / "presentation-transcript.json").read_text())
+        self.assertFalse(transcript["completed"])
+        self.assertEqual(len(transcript["calls"]), 1)
+        self.assertEqual(transcript["calls"][0]["status"], "failed")
+        self.assertEqual(transcript["calls"][0]["diagnostic"], "Provider unavailable")
+        self.assertNotIn("response", transcript["calls"][0])
+
+    def test_successful_refresh_retains_response_and_validation_provenance(self):
+        report, _ = self.report()
+        artifact = asyncio.run(refresh(report, self.bundle, Chat([self.value]), output=self.directory))
+        transcript = json.loads((self.directory / "presentation-transcript.json").read_text())
+        self.assertTrue(transcript["completed"])
+        call = transcript["calls"][0]
+        self.assertEqual(call["status"], "validated")
+        self.assertEqual(json.loads(call["response"]), self.value)
+        self.assertEqual(call["presentation_sha256"], digest(self.value))
+        self.assertEqual(call["response_sha256"], artifact["provenance"]["calls"][0]["response_sha256"])
+        self.assertEqual(call["model"], "fake-model")
+        validate_artifact(artifact, report, self.bundle)
+
+    def test_lean_refresh_explains_literal_mapping_and_reserved_output_constraints(self):
+        from test_lean_review import Chat as LeanChat, FakeLean, fixture as lean_fixture
+        bundle, claim, draft, witness, value = lean_fixture()
+        report = asyncio.run(run(bundle, [claim], self.directory / "lean",
+                                 LeanChat([draft, witness]),
+                                 refutation_limits(proof_rounds=0), FakeLean(), backend="lean"))
+        self.assertEqual(len(report["findings"]), 1, report)
+        translation = report["findings"][0]["translation"]
+        invalid = copy.deepcopy(value)
+        invalid["inputs"]["x"]["expression"] = "0"
+        with self.assertRaisesRegex(Abstain, "expression is not"):
+            validate(invalid, translation, bundle)
+        invalid = copy.deepcopy(value)
+        invalid["failure"]["anchors"][0]["excerpt"] = (
+            invalid["failure"]["anchors"][0]["excerpt"].lstrip())
+        with self.assertRaisesRegex(Abstain, "excerpt differs"):
+            validate(invalid, translation, bundle)
+        invalid = copy.deepcopy(value)
+        invalid["explanation"] += " The result differs."
+        with self.assertRaisesRegex(Abstain, "model-only"):
+            validate(invalid, translation, bundle)
+        chat = LeanChat([value])
+        artifact = asyncio.run(refresh(report, bundle, chat))
+        constraints = chat.prompts[0]["presentation_constraints"]
+        self.assertEqual(constraints["model_only_identifiers"], ["result"])
+        self.assertIn("not its concrete witness value", constraints["input_expression_rule"])
+        validate_artifact(artifact, report, bundle)
 
     def test_refresh_does_not_seed_the_agent_with_malformed_inline_presentation(self):
         invalid = copy.deepcopy(self.value)
@@ -330,7 +416,7 @@ class PresentationTests(unittest.TestCase):
         bundle_path.write_text(json.dumps(self.bundle), encoding="utf-8")
         before = (report_path.read_bytes(), bundle_path.read_bytes())
 
-        async def fake_refresh(saved_report, saved_bundle, model, timeout):
+        async def fake_refresh(saved_report, saved_bundle, model, timeout, *, output=None):
             self.assertEqual(model, "approved-model")
             return artifact
 
@@ -347,6 +433,21 @@ class PresentationTests(unittest.TestCase):
                          render(report, self.bundle, self.url, artifact))
         self.assertNotIn(b"\r\n", (output / "comment.md").read_bytes())
         self.assertNotIn(b"\r\n", (output / "presentation.json").read_bytes())
+
+    def test_present_transcript_cannot_overwrite_original_report(self):
+        report, _ = self.report()
+        report_path = self.directory / "presentation-transcript.json"
+        bundle_path = self.directory / "bundle.json"
+        report_path.write_text(json.dumps(report), encoding="utf-8")
+        bundle_path.write_text(json.dumps(self.bundle), encoding="utf-8")
+        before = report_path.read_bytes()
+        with patch.object(cli, "refresh_presentation") as refreshed:
+            status = cli.main(["present", "--report", str(report_path), "--bundle", str(bundle_path),
+                               "--model", "approved-model", "--out", str(self.directory),
+                               "--evidence-url", self.url])
+        self.assertEqual(status, 1)
+        refreshed.assert_not_called()
+        self.assertEqual(report_path.read_bytes(), before)
 
 
 if __name__ == "__main__":

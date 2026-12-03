@@ -178,11 +178,11 @@ def awf_provider():
     return provider
 
 
-async def refresh_presentation(report, bundle, model, timeout):
+async def refresh_presentation(report, bundle, model, timeout, *, output=None):
     from .presentation import refresh, validate_report
     validate_report(report, bundle)
     async with inference_chat(model, "presentation") as chat:
-        return await refresh(report, bundle, chat, timeout)
+        return await refresh(report, bundle, chat, timeout, output=output)
 
 
 def submission(path):
@@ -284,7 +284,8 @@ def audit(proposals_path, limits, followup_options=None, *, render_report=True, 
                 diagnostics.append({"id": finding["candidate"]["id"], "diagnostic": str(exc)})
         if diagnostics:
             save(output / "presentation-diagnostics.json", diagnostics)
-            presentation = asyncio.run(refresh_presentation(report, bundle, model, limits.model_timeout))
+            presentation = asyncio.run(refresh_presentation(
+                report, bundle, model, limits.model_timeout, output=output))
             save(output / "presentation.json", presentation)
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     evidence = f"{server}/{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
@@ -479,11 +480,13 @@ def main(argv=None):
                 from .followups import validate_artifact
                 validate_artifact(saved_followups, report, bundle)
             output = Path(args.out)
-            targets = [output / "presentation.json", output / "comment.md"]
+            targets = [output / name for name in
+                       ("presentation.json", "comment.md", "presentation-transcript.json")]
             if any(target.resolve() in {Path(args.report).resolve(), Path(args.bundle).resolve()}
                    for target in targets):
                 raise Abstain("Presentation output cannot overwrite original evidence")
-            artifact = asyncio.run(refresh_presentation(report, bundle, args.model, args.model_timeout))
+            artifact = asyncio.run(refresh_presentation(
+                report, bundle, args.model, args.model_timeout, output=output))
             body = render(report, bundle, args.evidence_url, presentation=artifact,
                           followups=saved_followups)
             targets[0].parent.mkdir(parents=True, exist_ok=True)
