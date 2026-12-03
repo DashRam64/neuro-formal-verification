@@ -196,8 +196,10 @@ workflow revision. Runs record that immutable SHA, dataset checksum, selected
 model, backend and existing repair/time budgets. Benchmark model/backend selection
 is separate from the PR reviewer's `NFV_MODEL` and `NFV_BACKEND`.
 
-Both entry points default to **Dafny**. Manual dispatch selects `backend=dafny`
-or `backend=lean`; scheduled runs use **`NFV_BENCH_BACKEND`** (unset means `dafny`).
+Manual dispatch defaults to **Dafny** and selects `backend=dafny` or
+`backend=lean`. Scheduled runs cover **both backends**, using `gpt-5.6-sol`
+and all 206 entries for each; the cron time determines the backend.
+The repository variable `NFV_BENCH_BACKEND` does not select scheduled backends.
 Trusted setup installs only the selected pinned verifier: Dafny 4.11.0 with its
 bundled Z3, or Lean 4.19.0 with bundled Std. The selected backend is frozen in the
 prepared manifests, checked before each worker starts and revalidated against
@@ -212,9 +214,10 @@ No separate publication credential is needed. Missing credentials/category or
 oversized budgets fail preflight before model calls.
 
 Set **`NFV_BENCH_ENABLED=true`** to opt in. Both scheduled and manual sweeps
-require it. The schedules are **08:17 UTC daily** (`gpt-5.6-sol`),
-**09:17 UTC daily** (`gpt-6.2-sol`) and **10:17 UTC daily**
-(`claude-opus-5.5`); each evaluates all 206 entries. Dispatch defaults to
+require it. The schedules are **08:17 UTC daily** (Dafny) and
+**09:17 UTC daily** (Lean), both using `gpt-5.6-sol` and the standard shared
+repository repair/time budgets. Opus, GPT-6.2 and extended-budget sweeps are
+manual-only and require separate authorization. Dispatch defaults to
 `claude-opus-5.5` and all 206 entries. A billable five-entry random pilot uses:
 
 ```text
@@ -296,10 +299,10 @@ Longer entry allowances automatically reduce the shard size, frozen in the run
 manifest, to fit 330 minutes of entry and verifier allowances per worker.
 The extended profile uses 103 two-entry shards; a single entry that cannot fit
 is rejected before inference. More shards add setup and threat-detection costs.
-The three daily sweeps can consume substantial personal credits; there is
+The two daily sweeps can consume substantial personal credits; there is
 **no monetary cap**. Non-cancelling concurrency serializes overlapping sweeps.
 `queue: max` retains up to 100 pending runs instead of replacing an earlier
-model's queued run. A full queue still rejects additional runs visibly in Actions.
+queued run. A full queue still rejects additional runs visibly in Actions.
 Preparation requires GitHub Actions to be operational on GitHub Status, but
 cannot prevent later outages. No flag or secret is enabled by adding workflow files.
 

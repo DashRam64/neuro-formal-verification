@@ -1514,7 +1514,10 @@ class BenchmarkTests(unittest.TestCase):
             self.assertIn(f"{name}: ${{{{ vars.{name} }}}}", coordinator)
         self.assertIn('options: ["dafny", "lean"]', coordinator)
         self.assertIn('default: "dafny"', coordinator)
-        self.assertIn("inputs.backend || vars.NFV_BENCH_BACKEND || 'dafny'", coordinator)
+        self.assertIn("NFV_BENCH_BACKEND: ${{ github.event_name == 'workflow_dispatch' && "
+                      "inputs.backend || github.event.schedule == '17 9 * * *' && 'lean' || 'dafny' }}",
+                      coordinator)
+        self.assertNotIn("vars.NFV_BENCH_BACKEND", coordinator)
         self.assertNotIn("vars.NFV_BACKEND", coordinator)
         self.assertIn('case "$NFV_BENCH_BACKEND" in', coordinator)
         self.assertIn('--backend "$NFV_BENCH_BACKEND"', coordinator)
@@ -1530,13 +1533,13 @@ class BenchmarkTests(unittest.TestCase):
                       "inputs.review_budgets || vars.NFV_REVIEW_BUDGETS }}", coordinator)
         self.assertNotIn("inputs.review_budgets", worker)
         self.assertIn('options: ["gpt-5.6-sol", "gpt-6.2-sol", "claude-opus-5.5"]', coordinator)
-        for schedule, model in (("17 8 * * *", "gpt-5.6-sol"),
-                                ("17 9 * * *", "gpt-6.2-sol"),
-                                ("17 10 * * *", "claude-opus-5.5")):
-            self.assertIn(f'cron: "{schedule}"', coordinator)
-            self.assertIn(model, coordinator)
-            if model != "gpt-5.6-sol":
-                self.assertIn(f"github.event.schedule == '{schedule}' && '{model}'", coordinator)
+        schedules = re.findall(r'cron: "([^"]+)"', coordinator)
+        self.assertEqual(schedules, ["17 8 * * *", "17 9 * * *"])
+        self.assertIn("NFV_MODEL: ${{ github.event_name == 'workflow_dispatch' && "
+                      "inputs.model || 'gpt-5.6-sol' }}", coordinator)
+        for schedule in schedules:
+            minute, hour, *_ = schedule.split()
+            self.assertIn(f"**{int(hour):02}:{int(minute):02} UTC daily**", documentation)
         self.assertIn("options: [\"206\", \"5\"]", coordinator)
         self.assertIn("inputs.entries || '206'", coordinator)
         self.assertIn('--entries "$NFV_BENCH_ENTRIES"', coordinator)

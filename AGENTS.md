@@ -47,8 +47,9 @@ Lean translations contain definitions and `nfv_goal : Prop` without proof
 holes. Freeze the entire model, not just provenance-tagged lines; append only
 a separate proof of the whole goal or its negation, and inspect its kernel
 axiom dependencies. Do not route Lean through the Dafny-specific repair or
-refutation transformations. The PR reviewer selects Dafny (default) or Lean;
-the nightly benchmark selects either reviewer backend and defaults to Dafny.
+refutation transformations. The PR reviewer selects Dafny (default) or Lean.
+Manual benchmark dispatch defaults to Dafny; nightly sweeps cover both backends
+with `gpt-5.6-sol` and 206 entries each.
 
 ## Invariants
 

@@ -72,16 +72,17 @@ they are not an invoice, and missing costs are unavailable, not zero.
 Download `leaderboard.json` for the same selected records, derived metrics,
 estimated USD costs and original accounting.
 
-The nightly Actions workflow runs `gpt-5.6-sol`, `gpt-6.2-sol` and
-`claude-opus-5.5` at **08:17, 09:17 and 10:17 UTC**, respectively. Each run
+The nightly Actions workflow runs `gpt-5.6-sol` with **Dafny at 08:17 UTC**
+and **Lean at 09:17 UTC**. Each run
 resolves the latest trusted `dev` to one immutable NFV SHA. It evaluates all
 206 entries with the shared repair/time budgets, without changing the PR
-reviewer's `NFV_MODEL`. Dafny is the default backend; scheduled runs select
-`NFV_BENCH_BACKEND` and manual runs select the `backend` input, independently of
-the PR reviewer's `NFV_BACKEND`. GitHub may delay scheduled starts; non-cancelling
+reviewer's `NFV_MODEL`. The cron time selects the scheduled backend; manual runs
+select the `backend` input (Dafny by default), independently of the PR reviewer's
+`NFV_BACKEND`. Other models and extended budgets require separately approved
+manual runs. GitHub may delay scheduled starts; non-cancelling
 concurrency queues overlapping sweeps (up to 100 pending runs) without replacing
-an earlier model's queued run. Three daily runs spend more credits
-than one; see [maintainer operations](../workflow/MAINTAINER.md#nightly-nfv-micro-bench).
+an earlier queued run. Two full sweeps spend personal inference and threat-detection
+credits daily; see [maintainer operations](../workflow/MAINTAINER.md#nightly-nfv-micro-bench).
 
 ### Native Lean reference result
 

@@ -6,7 +6,6 @@ on:
   schedule:
     - cron: "17 8 * * *"
     - cron: "17 9 * * *"
-    - cron: "17 10 * * *"
   workflow_dispatch:
     inputs:
       entries:
@@ -15,12 +14,12 @@ on:
         options: ["206", "5"]
         default: "206"
       model:
-        description: Inference model (scheduled runs evaluate all three daily)
+        description: Inference model (scheduled runs use gpt-5.6-sol for both backends)
         type: choice
         options: ["gpt-5.6-sol", "gpt-6.2-sol", "claude-opus-5.5"]
         default: "claude-opus-5.5"
       backend:
-        description: Verification backend (scheduled runs use NFV_BENCH_BACKEND or dafny)
+        description: Verification backend (scheduled runs use Dafny at 08:17 UTC and Lean at 09:17 UTC)
         type: choice
         options: ["dafny", "lean"]
         default: "dafny"
@@ -72,8 +71,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HAS_INFERENCE_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN != '' }}
-          NFV_MODEL: ${{ github.event_name == 'workflow_dispatch' && inputs.model || github.event.schedule == '17 9 * * *' && 'gpt-6.2-sol' || github.event.schedule == '17 10 * * *' && 'claude-opus-5.5' || 'gpt-5.6-sol' }}
-          NFV_BENCH_BACKEND: ${{ github.event_name == 'workflow_dispatch' && inputs.backend || vars.NFV_BENCH_BACKEND || 'dafny' }}
+          NFV_MODEL: ${{ github.event_name == 'workflow_dispatch' && inputs.model || 'gpt-5.6-sol' }}
+          NFV_BENCH_BACKEND: ${{ github.event_name == 'workflow_dispatch' && inputs.backend || github.event.schedule == '17 9 * * *' && 'lean' || 'dafny' }}
           EVENT_NAME: ${{ github.event_name }}
           WORKFLOW_SHA: ${{ github.sha }}
         run: |
