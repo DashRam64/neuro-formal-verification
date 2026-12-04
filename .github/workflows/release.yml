@@ -27,34 +27,165 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  authorize:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'microsoft/neuro-formal-verification' &&
+      github.repository_id == '1361070317' &&
+      github.event.repository.fork == false &&
+      github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Require upstream identity and admin or maintainer actors
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_APPROVALS_COMPLETE: ${{ inputs.approvals_complete }}
+          RELEASE_MODE: authorize
+        run: &release-code |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from urllib.parse import quote
+
+          REPOSITORY = "microsoft/neuro-formal-verification"
+          REPOSITORY_ID = 1361070317
+
+          def api(path, payload=None, paginate=False, method="POST"):
+              args = ["gh", "api", path]
+              if paginate:
+                  args += ["--paginate", "--slurp"]
+              if payload is not None:
+                  args += ["--method", method, "--input", "-"]
+              result = subprocess.run(
+                  args, input=json.dumps(payload) if payload is not None else None,
+                  text=True, capture_output=True, timeout=120,
+              )
+              if result.returncode:
+                  raise RuntimeError(f"GitHub API request failed for {path}: {result.stderr.strip()}")
+              return json.loads(result.stdout)
+
+          def next_tag(releases, bump):
+              if bump not in ("patch", "minor", "major"):
+                  raise ValueError("Choose patch, minor or major")
+              versions = []
+              for release in releases:
+                  match = re.fullmatch(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)",
+                                       release["tag_name"])
+                  if match and not release["draft"] and not release["prerelease"]:
+                      versions.append(tuple(map(int, match.groups())))
+              if not versions:
+                  raise ValueError("No published stable vMAJOR.MINOR.PATCH release found")
+              version = list(max(versions))
+              index = {"major": 0, "minor": 1, "patch": 2}[bump]
+              version[index] += 1
+              version[index + 1:] = [0] * (2 - index)
+              return "v" + ".".join(map(str, version))
+
+          def verify_tag(prefix, tag, sha):
+              resolved = api(f"{prefix}/git/ref/tags/{tag}")["object"]
+              while resolved["type"] == "tag":
+                  resolved = api(f"{prefix}/git/tags/{resolved['sha']}")["object"]
+              if resolved["type"] != "commit" or resolved["sha"] != sha:
+                  raise ValueError("Release tag does not resolve to the approved snapshot; inspect release manually")
+
+          def authorize(environment):
+              if (environment["GITHUB_REPOSITORY"] != REPOSITORY
+                      or environment["GITHUB_REPOSITORY_ID"] != str(REPOSITORY_ID)
+                      or environment["GITHUB_REF"] != "refs/heads/dev"
+                      or environment["GITHUB_EVENT_NAME"] != "workflow_dispatch"
+                      or environment["RELEASE_APPROVALS_COMPLETE"] != "true"):
+                  raise ValueError("Release requires an approved manual dispatch from this repository's dev branch")
+              if environment["GITHUB_RUN_ATTEMPT"] != "1":
+                  raise ValueError("Release reruns are disabled; reconcile any existing tag/release before a new dispatch")
+              sha = environment["GITHUB_SHA"]
+              if not re.fullmatch(r"[0-9a-f]{40}", sha):
+                  raise ValueError("Release snapshot must be a full commit SHA")
+              prefix = f"repos/{REPOSITORY}"
+              repository = api(prefix)
+              if repository["id"] != REPOSITORY_ID or repository["fork"] is not False:
+                  raise ValueError("Release is disabled in forks or replacement repositories")
+              for actor in sorted({environment["GITHUB_ACTOR"], environment["GITHUB_TRIGGERING_ACTOR"]}):
+                  if not actor:
+                      raise ValueError("Release actor identity is missing")
+                  permission = api(f"{prefix}/collaborators/{quote(actor, safe='')}/permission")
+                  if permission.get("role_name") not in ("admin", "maintain"):
+                      raise ValueError(f"{actor} must have the repository admin or maintain role to release")
+
+          def publish(environment):
+              authorize(environment)
+              sha = environment["GITHUB_SHA"]
+              prefix = f"repos/{REPOSITORY}"
+              if api(f"{prefix}/git/ref/heads/dev")["object"]["sha"] != sha:
+                  raise ValueError("dev advanced after dispatch; review the new snapshot and dispatch again")
+              pages = api(
+                  f"{prefix}/actions/workflows/ci.yml/runs?branch=dev&event=push&head_sha={sha}&per_page=100",
+                  paginate=True,
+              )
+              runs = [run for page in pages for run in page["workflow_runs"]
+                      if run["head_sha"] == sha and run["head_branch"] == "dev" and run["event"] == "push"]
+              latest = max(runs, key=lambda run: run["id"]) if runs else None
+              if not latest or latest["status"] != "completed" or latest["conclusion"] != "success":
+                  raise ValueError("The latest push CI for this exact dev snapshot must complete successfully first")
+              pages = api(f"{prefix}/releases?per_page=100", paginate=True)
+              tag = next_tag([release for page in pages for release in page], environment["RELEASE_BUMP"])
+              refs = api(f"{prefix}/git/matching-refs/tags/{tag}")
+              if any(ref["ref"] == f"refs/tags/{tag}" for ref in refs):
+                  raise ValueError(f"{tag} already exists; refusing to reuse or move a release tag")
+              if api(f"{prefix}/git/ref/heads/dev")["object"]["sha"] != sha:
+                  raise ValueError("dev advanced during release preparation; review and dispatch again")
+              api(f"{prefix}/git/refs", {"ref": f"refs/tags/{tag}", "sha": sha})
+              release = api(f"{prefix}/releases", {
+                  "tag_name": tag,
+                  "target_commitish": sha,
+                  "name": f"NFV {tag}",
+                  "draft": True,
+                  "prerelease": False,
+                  "generate_release_notes": True,
+                  "body": (
+                      f"Reviewed dev snapshot: `{sha}`.\n\n"
+                      "NFV proofs and refutations concern translated models under stated assumptions, "
+                      "not confirmed source bugs or source-correctness guarantees. Inference is billable. "
+                      f"See the [reviewer guide](https://github.com/{REPOSITORY}/blob/{tag}/workflow/README.md) "
+                      "for AW and Docker usage and runtime requirements."
+                  ),
+              })
+              verify_tag(prefix, tag, sha)
+              release = api(f"{prefix}/releases/{release['id']}",
+                            {"draft": False, "make_latest": "true"}, method="PATCH")
+              verify_tag(prefix, tag, sha)
+              print(release["html_url"])
+              with open(environment["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                  summary.write(f"Published [{tag}]({release['html_url']}) from `{sha}`.\n")
+              return release
+
+          if __name__ == "__main__":
+              try:
+                  if os.environ["RELEASE_MODE"] == "authorize":
+                      authorize(os.environ)
+                  elif os.environ["RELEASE_MODE"] == "publish":
+                      publish(os.environ)
+                  else:
+                      raise ValueError("Unknown release mode")
+              except (ValueError, KeyError, OSError, RuntimeError, subprocess.SubprocessError) as error:
+                  raise SystemExit(f"Release failed: {error}") from error
+          PY
+
   release:
+    needs: authorize
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
       actions: read
     steps:
-      - name: Require dev and release approval
-        env:
-          APPROVALS_COMPLETE: ${{ inputs.approvals_complete }}
-        run: |
-          set -euo pipefail
-          if [ "$GITHUB_REPOSITORY" != microsoft/neuro-formal-verification ] || [ "$GITHUB_REF" != refs/heads/dev ]; then
-            echo "::error::Release must be dispatched from microsoft/neuro-formal-verification on dev."
-            exit 1
-          fi
-          if [ "$APPROVALS_COMPLETE" != true ]; then
-            echo "::error::Confirm required release approvals and exact-snapshot publication review before dispatch."
-            exit 1
-          fi
-          if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
-            echo "::error::Release reruns are disabled. Reconcile any existing tag/release before a new dispatch."
-            exit 1
-          fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
@@ -63,4 +194,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_BUMP: ${{ inputs.bump }}
           RELEASE_APPROVALS_COMPLETE: ${{ inputs.approvals_complete }}
-        run: python workflow/release.py
+          RELEASE_MODE: publish
+        run: *release-code

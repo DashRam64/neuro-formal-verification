@@ -57,7 +57,15 @@ not source-correctness proofs or confirmed source bugs.
 ## Publish a release
 
 Run **Publish NFV release** (`release.yml`) from the Actions tab with branch
-**dev** selected. Choose **patch**, **minor** or **major** and confirm that the
+**dev** selected. Both the original dispatcher and triggering actor must have
+the repository's **admin** or **maintain** role. Plain write access, triage,
+read access and unrecognized custom roles are denied. A read-only authorization
+job checks current GitHub roles before the publishing job can receive
+`contents: write`; publication checks them again. Role-lookup errors fail closed.
+Repository name, immutable numeric ID and fork status are checked: this
+workflow cannot publish from a fork, renamed copy or replacement repository.
+
+Choose **patch**, **minor** or **major** and confirm that the
 [required release approvals and snapshot review](../CONTRIBUTING.md#before-publishing-a-release)
 are complete. The confirmation records the maintainer's attestation; CI does
 not supply those approvals.
@@ -80,6 +88,15 @@ ambiguous API failure. Inspect any retained tag/draft or published release and
 reconcile its state before approving a fresh dispatch. No automatic cleanup or
 publication retries occur. Release requests are serialized without cancelling
 an active release.
+
+These checks secure this workflow, not every route to GitHub's release API.
+Repository administrators must protect `dev` and the release workflow
+against unauthorized edits, and configure tag rules restricting release-tag
+creation, updates and deletion to approved maintainers/automation. Otherwise a
+user with write access could bypass the workflow using another workflow or
+direct API calls. Changing repository-wide protections requires administrator
+access; the release workflow does not grant itself that access or change them.
+Fork execution is disabled here; this does not disable public repository forking.
 
 Equivalent CLI dispatch:
 
