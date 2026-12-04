@@ -46,10 +46,17 @@ NFV releases are public and need no separate download credential. Inference uses
 the configured Copilot PAT or explicitly approved organization billing; client
 repository access and publication use the job-scoped Actions token.
 
-The workflow sources and generated locks use gh-aw **v1.2.2**. The reusable
+The PR workflow sources and generated locks use pinned gh-aw **v1.4.5**
+(an upstream prerelease containing the reusable-call accounting fix). The reusable
 workers keep threat detection enabled without creating detection tracking
 issues; their diagnostics remain in Actions. Compiler maintenance is described
 in the [maintainer guide](MAINTAINER.md#installer-and-workflow-maintenance).
+
+If either session's daily AI-credit guard blocks review, the workflow fails
+and states that review was not performed. Activation's accounting summary
+separates recorded usage from conservative estimates; these are not provider
+billing. A main-session budget block occurs before reserving the PR's automatic
+attempt. A later source-context block retains that reservation.
 
 The workflows must exist in the target branch/PR merge ref; installing NFV does
 not add them to older branches.
