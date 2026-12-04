@@ -29,6 +29,9 @@ not require AW, Actions workflows or an NFV installation in the target
 repository. It does not run the nightly benchmark unless `--benchmark` is
 explicitly selected.
 
+For the shared engine and preparation/output paths, see the
+[workflow diagram](MAINTAINER.md#connected-nfv-workflows).
+
 ## AW-based review
 
 Same-repository PRs targeting any branch are eligible; fork PRs are
@@ -45,6 +48,7 @@ resolved once to an immutable commit SHA.
 NFV releases are public and need no separate download credential. Inference uses
 the configured Copilot PAT or explicitly approved organization billing; client
 repository access and publication use the job-scoped Actions token.
+New installations default to `gpt-5.6-sol`; an explicit approved model overrides it.
 
 The PR workflow sources and generated locks use pinned gh-aw **v1.4.5**
 (an upstream prerelease containing the reusable-call accounting fix). The reusable
@@ -159,6 +163,9 @@ The Docker worker receives environment credentials, not your home directory;
 the inspected checkout is not mounted into it.
 
 Ask Copilot, replacing the PR number, SHA, backend and model:
+
+Use `gpt-5.6-sol` unless you approve another model. Local launches require an
+explicit `--model`; they do not silently inherit the coding agent's own model.
 
 > Use nfv-local to review https://github.com/OWNER/REPO/pull/NUMBER.
 > Use the launcher at ~/.local/share/nfv/APPROVED_NFV_SHA/venv/bin/nfv-workflow,

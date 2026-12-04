@@ -29,7 +29,9 @@ the repository being inspected.
    selection policy, pinning the exact release SHA. A development checkout is
    only for explicitly authorized maintainer testing; never silently substitute
    a branch tip for a published release.
-3. Confirm the model and billing account. Local compute avoids Actions minutes,
+3. Recommend `gpt-5.6-sol` unless the user selects another model, and confirm the
+   model and billing account. The local CLI requires an explicit `--model`.
+   Local compute avoids Actions minutes,
    not Copilot inference credits. Do not switch from personal to organization
    billing or invent a credential fallback. Never receive, print, store in
    command arguments, or commit token values. Container inference uses runtime
