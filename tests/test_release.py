@@ -3,10 +3,13 @@
 
 from pathlib import Path
 import hashlib
+import importlib.util
 import json
 import subprocess
+import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -186,6 +189,108 @@ class ReleaseTests(unittest.TestCase):
                         )
                     self.assertIn("Copyright (c) Microsoft Corporation.", header)
                     self.assertIn("Licensed under the MIT License.", header)
+
+
+class DispatchReleaseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("nfv_release", ROOT / "workflow" / "release.py")
+        cls.release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.release)
+
+    def stable(self, tag, **overrides):
+        return {"tag_name": tag, "draft": False, "prerelease": False, **overrides}
+
+    def test_numeric_version_bumps_ignore_unpublished_and_prerelease_versions(self):
+        releases = [
+            self.stable("v1.9.9"), self.stable("v1.10.3"), self.stable("v0.99.99"),
+            self.stable("v9.0.0", draft=True), self.stable("v8.0.0", prerelease=True),
+            self.stable("v7.0.0-rc.1"), self.stable("v01.0.0"),
+        ]
+        for bump, expected in (("patch", "v1.10.4"), ("minor", "v1.11.0"), ("major", "v2.0.0")):
+            with self.subTest(bump=bump):
+                self.assertEqual(self.release.next_tag(releases, bump), expected)
+        with self.assertRaises(ValueError):
+            self.release.next_tag([], "patch")
+        with self.assertRaises(ValueError):
+            self.release.next_tag(releases, "invalid")
+
+    def environment(self):
+        return {
+            "GITHUB_REPOSITORY": self.release.REPOSITORY, "GITHUB_REF": "refs/heads/dev",
+            "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_SHA": "a" * 40,
+            "RELEASE_APPROVALS_COMPLETE": "true", "RELEASE_BUMP": "patch",
+        }
+
+    def test_only_approved_manual_dev_dispatches_reach_the_api(self):
+        for key, value in (("GITHUB_REPOSITORY", "other/repo"), ("GITHUB_REF", "refs/heads/feature"),
+                           ("GITHUB_EVENT_NAME", "push"), ("RELEASE_APPROVALS_COMPLETE", "false"),
+                           ("GITHUB_SHA", "dev")):
+            with self.subTest(key=key), patch.object(self.release, "api") as api:
+                environment = self.environment()
+                environment[key] = value
+                with self.assertRaises(ValueError):
+                    self.release.publish(environment)
+                api.assert_not_called()
+
+    def responses(self, **run_overrides):
+        run = {"id": 10, "head_sha": "a" * 40, "head_branch": "dev", "event": "push",
+               "status": "completed", "conclusion": "success", **run_overrides}
+        return [
+            {"object": {"sha": "a" * 40}},
+            [{"workflow_runs": [run]}],
+            [[self.stable("v0.1.2")]],
+            [],
+            {"object": {"sha": "a" * 40}},
+            {"html_url": "https://github.com/microsoft/neuro-formal-verification/releases/tag/v0.1.3"},
+            {"object": {"type": "commit", "sha": "a" * 40}},
+        ]
+
+    def test_release_uses_frozen_sha_and_verifies_published_tag(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(self.release, "api", side_effect=self.responses()) as api:
+            environment = {**self.environment(), "GITHUB_STEP_SUMMARY": str(Path(temporary) / "summary")}
+            self.release.publish(environment)
+            payload = api.call_args_list[5].args[1]
+            self.assertEqual(payload["tag_name"], "v0.1.3")
+            self.assertEqual(payload["target_commitish"], "a" * 40)
+            self.assertTrue(payload["generate_release_notes"])
+            self.assertFalse(payload["draft"])
+            self.assertIn("v0.1.3", Path(environment["GITHUB_STEP_SUMMARY"]).read_text())
+
+    def test_no_publication_without_successful_matching_ci_or_with_conflicting_tag(self):
+        cases = []
+        for overrides in ({"conclusion": "failure"}, {"status": "in_progress", "conclusion": None},
+                          {"head_sha": "b" * 40}):
+            cases.append(self.responses(**overrides))
+        missing = self.responses()
+        missing[1] = [{"workflow_runs": []}]
+        cases.append(missing)
+        rerun = self.responses()
+        rerun[1][0]["workflow_runs"].append({
+            **rerun[1][0]["workflow_runs"][0], "id": 11, "conclusion": "failure",
+        })
+        cases.append(rerun)
+        collision = self.responses()
+        collision[3] = [{"ref": "refs/tags/v0.1.3"}]
+        cases.append(collision)
+        for index in (0, 4):
+            changed = self.responses()
+            changed[index] = {"object": {"sha": "b" * 40}}
+            cases.append(changed)
+        for index, responses in enumerate(cases):
+            with self.subTest(case=index), patch.object(self.release, "api", side_effect=responses) as api:
+                with self.assertRaises(ValueError):
+                    self.release.publish(self.environment())
+                self.assertTrue(all(len(call.args) == 1 for call in api.call_args_list))
+
+    def test_published_tag_mismatch_fails_without_retrying_or_moving_it(self):
+        responses = self.responses()
+        responses[-1]["object"]["sha"] = "b" * 40
+        with patch.object(self.release, "api", side_effect=responses) as api:
+            with self.assertRaisesRegex(ValueError, "does not resolve"):
+                self.release.publish(self.environment())
+            self.assertEqual(sum(len(call.args) == 2 for call in api.call_args_list), 1)
 
 
 if __name__ == "__main__":

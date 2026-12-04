@@ -84,6 +84,8 @@ license copies, telemetry opt-outs and the CLA integration, including scanner
 coverage for otherwise skipped file types. Preserve dataset and result bytes;
 record any tooling changes in the manifest without replacing original provenance.
 
-Publish only from a Microsoft organization repository. Promote reviewed `dev`
-changes to `main` by squash merge, not by exposing intermediate development
-commits. Documentation, license notices and passing CI are not release approval.
+Publish only from a Microsoft organization repository. Release a reviewed,
+CI-validated `dev` snapshot through the
+[manual release workflow](workflow/MAINTAINER.md#publish-a-release).
+Preserve intermediate commits with merge commits, never squash merges.
+Documentation, license notices and passing CI are not release approval.

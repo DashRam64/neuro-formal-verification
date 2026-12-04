@@ -54,6 +54,37 @@ Operational failures are retained separately from formal model outcomes.
 NFV proofs and refutations concern translated models under stated assumptions,
 not source-correctness proofs or confirmed source bugs.
 
+## Publish a release
+
+Run **Publish NFV release** (`release.yml`) from the Actions tab with branch
+**dev** selected. Choose **patch**, **minor** or **major** and confirm that the
+[required release approvals and snapshot review](../CONTRIBUTING.md#before-publishing-a-release)
+are complete. The confirmation records the maintainer's attestation; CI does
+not supply those approvals.
+
+The workflow increments the highest published stable `vMAJOR.MINOR.PATCH`
+release, ignoring drafts and prereleases. Patch increments the last component;
+minor resets patch to zero; major resets minor and patch to zero. It publishes
+a stable GitHub release with generated notes and marks it latest. It does not
+change package-version metadata, client runtime pins or existing tags.
+
+The exact `dev` commit captured at dispatch must have successful push CI from
+`ci.yml`. Wait for that CI before dispatching. The workflow fails if `dev`
+advances during preparation, CI is incomplete/unsuccessful, or the next tag
+already exists. Review the current snapshot before dispatching again; it never
+moves an existing tag or retries publication automatically. Release requests
+are serialized without cancelling an active release.
+
+Equivalent CLI dispatch:
+
+```text
+gh workflow run release.yml --repo microsoft/neuro-formal-verification --ref dev -f bump=patch -f approvals_complete=true
+```
+
+Replace `patch` with `minor` or `major` as needed. The run summary links the
+published release and records its full source SHA. This workflow does not run
+inference.
+
 ## Installer and workflow maintenance
 
 The Linux-first [installer](install.py) needs Python 3.10+, Git and authenticated

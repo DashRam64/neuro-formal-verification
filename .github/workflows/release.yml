@@ -1,0 +1,62 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+name: Publish NFV release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version increment from the highest published stable vMAJOR.MINOR.PATCH
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+        required: true
+      approvals_complete:
+        description: Required release approvals and exact-snapshot publication review are complete
+        type: boolean
+        default: false
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nfv-release
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Require dev and release approval
+        env:
+          APPROVALS_COMPLETE: ${{ inputs.approvals_complete }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REPOSITORY" != microsoft/neuro-formal-verification ] || [ "$GITHUB_REF" != refs/heads/dev ]; then
+            echo "::error::Release must be dispatched from microsoft/neuro-formal-verification on dev."
+            exit 1
+          fi
+          if [ "$APPROVALS_COMPLETE" != true ]; then
+            echo "::error::Confirm required release approvals and exact-snapshot publication review before dispatch."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Check snapshot and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BUMP: ${{ inputs.bump }}
+          RELEASE_APPROVALS_COMPLETE: ${{ inputs.approvals_complete }}
+        run: python workflow/release.py
