@@ -228,13 +228,13 @@ class DispatchReleaseTests(unittest.TestCase):
             "GITHUB_REPOSITORY_ID": str(self.release.REPOSITORY_ID),
             "GITHUB_ACTOR": "maintainer", "GITHUB_TRIGGERING_ACTOR": "maintainer",
             "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_SHA": "a" * 40,
-            "GITHUB_RUN_ATTEMPT": "1", "RELEASE_APPROVALS_COMPLETE": "true", "RELEASE_BUMP": "patch",
+            "GITHUB_RUN_ATTEMPT": "1", "RELEASE_BUMP": "patch",
         }
 
-    def test_only_approved_manual_dev_dispatches_reach_the_api(self):
+    def test_only_manual_dev_dispatches_reach_the_api(self):
         for key, value in (("GITHUB_REPOSITORY", "other/repo"), ("GITHUB_REF", "refs/heads/feature"),
                            ("GITHUB_REPOSITORY_ID", "999"),
-                           ("GITHUB_EVENT_NAME", "push"), ("RELEASE_APPROVALS_COMPLETE", "false"),
+                           ("GITHUB_EVENT_NAME", "push"),
                            ("GITHUB_SHA", "dev"), ("GITHUB_RUN_ATTEMPT", "2")):
             with self.subTest(key=key), patch.object(self.release, "api") as api:
                 environment = self.environment()

@@ -12,11 +12,6 @@ on:
         options: [patch, minor, major]
         default: patch
         required: true
-      approvals_complete:
-        description: Required release approvals and exact-snapshot publication review are complete
-        type: boolean
-        default: false
-        required: true
 
 permissions:
   contents: read
@@ -45,7 +40,6 @@ jobs:
       - name: Require upstream identity and admin or maintainer actors
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_APPROVALS_COMPLETE: ${{ inputs.approvals_complete }}
           RELEASE_MODE: authorize
         run: &release-code |
           python3 - <<'PY'
@@ -100,9 +94,8 @@ jobs:
               if (environment["GITHUB_REPOSITORY"] != REPOSITORY
                       or environment["GITHUB_REPOSITORY_ID"] != str(REPOSITORY_ID)
                       or environment["GITHUB_REF"] != "refs/heads/dev"
-                      or environment["GITHUB_EVENT_NAME"] != "workflow_dispatch"
-                      or environment["RELEASE_APPROVALS_COMPLETE"] != "true"):
-                  raise ValueError("Release requires an approved manual dispatch from this repository's dev branch")
+                      or environment["GITHUB_EVENT_NAME"] != "workflow_dispatch"):
+                  raise ValueError("Release requires a manual dispatch from this repository's dev branch")
               if environment["GITHUB_RUN_ATTEMPT"] != "1":
                   raise ValueError("Release reruns are disabled; reconcile any existing tag/release before a new dispatch")
               sha = environment["GITHUB_SHA"]
@@ -193,6 +186,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_BUMP: ${{ inputs.bump }}
-          RELEASE_APPROVALS_COMPLETE: ${{ inputs.approvals_complete }}
           RELEASE_MODE: publish
         run: *release-code

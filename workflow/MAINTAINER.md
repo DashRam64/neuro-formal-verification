@@ -65,10 +65,9 @@ job checks current GitHub roles before the publishing job can receive
 Repository name, immutable numeric ID and fork status are checked: this
 workflow cannot publish from a fork, renamed copy or replacement repository.
 
-Choose **patch**, **minor** or **major** and confirm that the
+Choose **patch**, **minor** or **major**. Before dispatching, complete the
 [required release approvals and snapshot review](../CONTRIBUTING.md#before-publishing-a-release)
-are complete. The confirmation records the maintainer's attestation; CI does
-not supply those approvals.
+outside the workflow. CI and role authorization do not supply those approvals.
 
 The workflow increments the highest published stable `vMAJOR.MINOR.PATCH`
 release, ignoring drafts and prereleases. Patch increments the last component;
@@ -101,7 +100,7 @@ Fork execution is disabled here; this does not disable public repository forking
 Equivalent CLI dispatch:
 
 ```text
-gh workflow run release.yml --repo microsoft/neuro-formal-verification --ref dev -f bump=patch -f approvals_complete=true
+gh workflow run release.yml --repo microsoft/neuro-formal-verification --ref dev -f bump=patch
 ```
 
 Replace `patch` with `minor` or `major` as needed. The run summary links the
