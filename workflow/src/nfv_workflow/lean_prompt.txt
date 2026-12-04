@@ -187,9 +187,15 @@ Optional presentation has exactly inputs, failure, explanation. Each witness
 key maps to {"kind":"expression","expression":"verbatim source expression",
 "anchors":[{"path":"captured file","line":1,"excerpt":"exact full source line"}]}
 or {"kind":"abstract","label":"source-oriented input","reason":"why abstract"}.
+Expressions identify source inputs, not witness values: for n = 0, copy n
+from its declaration, never use 0 unless it really is the source expression.
+Anchor excerpts must preserve the whole source line, including leading indentation.
 For sequences of scalar observations use kind="per-element" with expression
 and anchors. failure is {"expression":"verbatim source condition or call","anchors":[...]}.
 Its expression appears verbatim in presentation.explanation. Never invent source
-values from abstract inputs or expose model-only helper names. This is report
+values from abstract inputs or expose model-only helper names. Lean's reserved
+output identifier result must not appear in visible explanations, labels or
+reasons unless that token occurs in the captured source; use "returned value".
+This is report
 metadata only. Findings remain conditional MODEL refutations, never confirmed
 source bugs; successful proofs concern the translated model and its assumptions.

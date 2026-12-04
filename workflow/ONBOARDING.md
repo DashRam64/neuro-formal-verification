@@ -102,7 +102,11 @@ Show the selected **version tag and resolved SHA** before installation or upgrad
 Read the installer and release-specific guidance from that SHA, and pass the
 literal SHA explicitly to the installer (`--ref <SHA>`) or package command.
 Use its `workflow/install.py` `COMPILER` pin, not the current development pin:
-NFV v0.1.1 uses gh-aw v0.88.7; the development workflows use v1.2.2.
+NFV v0.1.1 uses gh-aw v0.88.7; the development PR workflows use v1.4.5.
+After compilation, run the selected release's
+`python workflow/install.py --harden-locks` when documented for that release.
+The installer applies this checked no-OIDC policy automatically; upgrades must
+apply it too before committing either lock.
 Do not silently replace a different installed compiler.
 This also works with older released installers whose omitted `--ref` defaults
 to a branch tip. Keep this release-selection policy when using older copied

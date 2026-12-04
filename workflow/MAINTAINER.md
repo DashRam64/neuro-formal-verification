@@ -72,20 +72,37 @@ The installer reads the compiler pin as data from the selected immutable
 release's installer; it never executes that captured source or falls back to
 the development pin if it is unavailable or invalid.
 
-Use **gh-aw v1.2.2** for this checkout's workflows. Client installation uses
+Use pinned **gh-aw v1.4.5** for this checkout's PR workflows. This upstream
+prerelease includes [per-invocation accounting](https://github.com/github/gh-aw/pull/80036):
+skipped top-level and reusable agents count as confirmed zero, while executed
+components with missing accounting remain conservative. Client installation uses
 the compiler pinned in the selected release, not this development version.
 After editing either workflow, compile it and retain the
 source, compiled lock and changed package/action records under `.github/aw/`:
 
 ```text
 gh aw compile nfv-source-context nfv-pr-review --approve
+python workflow/install.py --harden-locks
 ```
+
+The standard-library hardening step removes only v1.4.5's unused activation and
+conclusion `id-token: write` grants, without granting OIDC to the reusable caller.
+It checks the compiler/manifest, rejects authored identity features and remaining
+OIDC consumers, validates both locks before writing, and is repeatable. Do not
+hand-edit locks or omit this step on upgrade. The installer applies it before
+committing. Both workflows keep CLI 1.0.103. The review driver uses the compiler's
+Python SDK 1.0.16 harness, which shares protocol 3 with NFV's pinned Python SDK
+1.0.4; the default Node SDK 2 harness requires incompatible protocol 4.
+The driver removes the harness's `PYTHONPATH` before starting NFV's own Python
+environment. NFV's SDK, verifier pins and model selection are unchanged.
+Generated sandbox dependencies follow the pinned compiler.
+The independent benchmark worker remains on gh-aw v1.2.2.
 
 For compiler migrations, review upstream breaking changes first, then use
 `gh aw upgrade --no-agent --no-mcp --no-skill --no-actions --approve` to preserve
-shared agent assets and existing action pins. Recompile all three agentic
-workflows with `gh aw compile --strict --approve`, including the benchmark
-worker. Keep the installer, package minimum version and setup guidance aligned.
+shared agent assets and existing action pins. Recompile only the workflows
+included in the migration, then apply their documented permission policy.
+Keep the installer, package minimum version and setup guidance aligned.
 Retain unrelated existing action-lock entries when reviewing generated changes.
 Compare generated permissions and authentication, not only compilation results.
 `admission` is compiler-owned; NFV's durable-attempt job is `nfv_admission`.
@@ -97,6 +114,21 @@ Explicit safe-output timeouts retain 45 minutes
 instead of the compiler's implicit 15-minute slim-runner default.
 The compiler's daily-credit guardrail now accounts in AIC rather than effective
 token estimates; configured credit thresholds and per-run budgets are unchanged.
+
+The PR admission job checks the main daily-credit output before any checkout
+or attempt reservation. The context budget-status job runs on eligible calls
+and fails only its budget-blocked step; making that job budget-conditional would
+skip the under-budget agent because custom jobs are agent prerequisites.
+Budget failures say review was not performed and point to activation's recorded
+versus estimated usage. A source-context block happens after reservation and
+retains it. Budget settings and intentional ineligible/no-applicable-code skips
+are unchanged; NFV remains advisory, not a required merge check.
+
+Offline runtime regression checks can additionally exercise a trusted checkout
+of the pinned gh-aw source: set `NFV_GH_AW_RUNTIME` to its `actions/setup/js`
+directory, then run `python -m unittest discover -s workflow/tests -p test_install.py`.
+This uses mocked Actions responses, no inference or hosted runs. It checks the
+top-level plus reusable skipped-agent case and conservative missing accounting.
 
 Maintainer invariants and sandbox guidance are in [AGENTS.md](../AGENTS.md);
 agent setup guidance is in the [NFV skill](../.github/skills/nfv-pr-review/SKILL.md).
@@ -154,6 +186,11 @@ nfv-workflow present --report .\nfv-evidence\report.json `
 
 It writes separate hash-bound `presentation.json` and generated `comment.md`;
 accepted evidence is unchanged. Never manually edit generated reports.
+`presentation-transcript.json` retains raw responses, available usage and
+validation diagnostics, including rejected JSON or mappings. The reviewer keeps
+this transcript alongside its evidence too. Presentation remains one call per
+finding, with no automatic repair calls or proof reruns; invalid output still
+stops publication.
 
 Publication of trusted local evidence is preview-only unless `--apply` is given:
 

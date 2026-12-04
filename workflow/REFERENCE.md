@@ -23,8 +23,8 @@ checks and the [reviewer guide](README.md) for results and limitations.
 | `NFV_VERIFIER_TIMEOUT` | 60 seconds per verifier call |
 | `NFV_MODEL_TIMEOUT` | 240 seconds per translation/repair response |
 | `NFV_PROPERTY_SECONDS` | 1800 seconds per property |
-| `NFV_SIMPLIFY_REFUTATIONS` | `true`; Dafny-only shorter checked-property follow-up |
-| `NFV_CHECK_FIXES` | `true`; Dafny-only model-checked candidate-fix follow-up |
+| `NFV_SIMPLIFY_REFUTATIONS` | `true`; shorter checked-property follow-up for either backend |
+| `NFV_CHECK_FIXES` | `true`; model-checked candidate-fix follow-up for either backend |
 
 Both backends resolve one shared `Limits` configuration. To control all reviewer
 budgets with one repository variable, set `NFV_REVIEW_BUDGETS` to:

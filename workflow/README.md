@@ -50,10 +50,17 @@ the configured Copilot PAT or explicitly approved organization billing; client
 repository access and publication use the job-scoped Actions token.
 New installations default to `gpt-5.6-sol`; an explicit approved model overrides it.
 
-The workflow sources and generated locks use gh-aw **v1.2.2**. The reusable
+The PR workflow sources and generated locks use pinned gh-aw **v1.4.5**
+(an upstream prerelease containing the reusable-call accounting fix). The reusable
 workers keep threat detection enabled without creating detection tracking
 issues; their diagnostics remain in Actions. Compiler maintenance is described
 in the [maintainer guide](MAINTAINER.md#installer-and-workflow-maintenance).
+
+If either session's daily AI-credit guard blocks review, the workflow fails
+and states that review was not performed. Activation's accounting summary
+separates recorded usage from conservative estimates; these are not provider
+billing. A main-session budget block occurs before reserving the PR's automatic
+attempt. A later source-context block retains that reservation.
 
 The workflows must exist in the target branch/PR merge ref; installing NFV does
 not add them to older branches.
@@ -256,7 +263,7 @@ Both use the same model and billing configuration. See
 | Backend | Verifier | Proof repair | Optional refutation follow-ups |
 |---|---|---|---|
 | `dafny` (default) | Dafny 4.11.0 / Z3 4.12.1 | Annotation insertions | Checked simplification and model-checked candidate fixes |
-| `lean` | Lean 4.19.0 / bundled Std | Tactics, with kernel/axiom checks | Not available; assumptions stay frozen |
+| `lean` | Lean 4.19.0 / bundled Std | Tactics, with kernel/axiom checks | Checked simplification and model-checked candidate fixes |
 
 Both verify the **complete property first**, then try witnessed refutation on
 the **same frozen model**. Verification requires an input-domain check;
@@ -331,13 +338,17 @@ consumes the current stage's existing draft, proof-repair or witness allowance,
 with the response and diagnostic retained; it never reopens a frozen model
 or grants extra calls.
 
-For Dafny refutations, it tries to **minimize the failure condition** by removing
-dispensable assumptions with rechecks and seeking a shorter, separately proved
-statement that still fails on the accepted counterexample. Independently, it
-searches for a **model-checked candidate fix** that proves the complete original
-property without weakening retained assumptions or helper contracts. These
-bounded searches do not change the whole property's refuted outcome or guarantee
-global minimality or a source-verified repair.
+For refutations, both backends can seek a shorter, separately proved statement
+that still fails on the accepted counterexample. Independently, they can seek a
+**model-checked candidate fix** that proves the complete original property
+without weakening retained assumptions or changing helper definitions.
+The shared, default-on `NFV_SIMPLIFY_REFUTATIONS` and `NFV_CHECK_FIXES` flags
+independently control these follow-ups for either backend. Lean checks separate
+tactic proofs for every obligation and keeps all assumptions frozen; Dafny can
+also remove dispensable assumptions with rechecks before follow-ups.
+These bounded searches do not change the accepted whole-property evidence,
+refuted outcome or counts, or guarantee global minimality or a source-verified repair.
+Nightly benchmarks disable both follow-ups.
 
 These adaptations aim to improve **review efficiency and strengthen model-level
 evidence**. They are not the paper's evaluated pipeline; its experimental results
@@ -354,7 +365,7 @@ flowchart LR
     Checks --> Unresolved["resources exhausted<br/>or type-check/model-validation failure"]
     Verified --> Report["PR comment (AW) or local Markdown (Docker)<br/>+ retained evidence"]
     Refuted --> Report
-    Refuted --> Followups["Optional Dafny follow-ups:<br/>checked simplification + candidate fix"]
+    Refuted --> Followups["Optional follow-ups:<br/>checked simplification + candidate fix"]
     Followups --> Report
     Unresolved --> Report
     classDef proved fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20

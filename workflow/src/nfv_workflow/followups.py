@@ -156,6 +156,12 @@ def feasible(result):
             and result.get("mode") == "unbounded")
 
 
+def proposal_fields(backend, key):
+    names = (("property", "goal") if key == "simplification" else
+             ("body", "old", "new", "description", "caveat"))
+    return names + (("tactics",) if backend == "lean" else ())
+
+
 def check_simplification(finding, value, directory, verifier):
     label, goal, lemma, negative, source = projection(finding, value)
     entry = finding["translation"]["entry_point"]
@@ -197,12 +203,14 @@ def check_fix(finding, bundle, value, directory, verifier):
 
 
 def validate_artifact(artifact, report, bundle):
-    if report.get("backend", "dafny") != "dafny":
-        raise Abstain("Optional simplification and candidate-fix follow-ups support Dafny only")
+    backend = report.get("backend", "dafny")
+    if backend not in ("dafny", "lean"):
+        raise Abstain("Unsupported follow-up backend")
     validate_report(report, bundle)
     if (not isinstance(artifact, dict)
             or artifact.get("schema") != 1 or artifact.get("kind") != "refutation-followups"
             or artifact.get("completed") is not True
+            or artifact.get("backend", "dafny") != backend
             or artifact.get("report_sha256") != digest(report)
             or artifact.get("bundle_sha256") != digest(bundle)):
         raise Abstain("Follow-up evidence is incomplete or bound to a different report/source")
@@ -238,8 +246,7 @@ def validate_artifact(artifact, report, bundle):
         for key, value in (("simplification", simple), ("fix", fix)):
             if value["status"] != "checked":
                 continue
-            names = (("property", "goal") if key == "simplification" else
-                     ("body", "old", "new", "description", "caveat"))
+            names = proposal_fields(backend, key)
             if any(name not in value for name in names):
                 raise Abstain("Checked follow-up is missing its proposal")
             proposal_hash = digest({name: value[name] for name in names})
@@ -251,6 +258,13 @@ def validate_artifact(artifact, report, bundle):
             if (not isinstance(value.get("checks"), dict) or set(value["checks"]) != check_names
                     or any(not isinstance(item, dict) for item in value["checks"].values())):
                 raise Abstain("Checked follow-up is missing verifier evidence")
+        if backend == "lean":
+            from . import lean_followups
+            if simple["status"] == "checked":
+                lean_followups.validate_simplification(finding, simple)
+            if fix["status"] == "checked":
+                lean_followups.validate_fix(finding, bundle, fix)
+            continue
         if simple["status"] == "checked":
             _, _, lemma, _, source = projection(finding, simple)
             checks = simple["checks"]
@@ -274,17 +288,23 @@ def validate_artifact(artifact, report, bundle):
 
 
 async def run(report, bundle, chat, output, limits, options=None, verifier=None):
-    if report.get("backend", "dafny") != "dafny":
-        raise Abstain("Optional simplification and candidate-fix follow-ups support Dafny only")
+    backend = report.get("backend", "dafny")
+    if backend not in ("dafny", "lean"):
+        raise Abstain("Unsupported follow-up backend")
+    simplify_check, fix_check, verifier_type = check_simplification, check_fix, Dafny
+    if backend == "lean":
+        from . import lean_followups
+        simplify_check, fix_check = lean_followups.check_simplification, lean_followups.check_fix
+        verifier_type = lean_followups.Lean
     options = options or Options()
     validate_report(report, bundle)
     before = digest(report), digest(bundle)
     output = Path(output)
-    artifact = {"schema": 1, "kind": "refutation-followups", "completed": False,
+    artifact = {"schema": 1, "kind": "refutation-followups", "backend": backend, "completed": False,
                 "report_sha256": before[0], "bundle_sha256": before[1],
                 "options": asdict(options), "findings": {}, "calls": []}
     target = output / "followups.json"
-    system = read_prompt("followup_prompt.txt")
+    system = read_prompt("lean_followup_prompt.txt" if backend == "lean" else "followup_prompt.txt")
     for finding in report["findings"]:
         validate_finding(finding, bundle)
         identity = finding["candidate"]["id"]
@@ -299,13 +319,16 @@ async def run(report, bundle, chat, output, limits, options=None, verifier=None)
             continue
         started = time.monotonic()
         context = {
-            "claim": finding["candidate"], "model": positive_model(finding),
+            "claim": finding["candidate"], "backend": backend,
+            "model": finding["translation"]["model"] if backend == "lean" else positive_model(finding),
             "original_ensures": finding["translation"]["original_ensures"],
             "witness": finding["translation"]["witness"],
             "source_span": finding["translation"]["source_span"],
             "source_context": scoped_context(bundle, finding["candidate"]),
             "enabled": asdict(options),
         }
+        if backend == "lean":
+            context.update(lean_followups.context(finding))
         for attempt in range(2):
             directory = output / "followups" / identity / str(attempt + 1)
             try:
@@ -325,12 +348,8 @@ async def run(report, bundle, chat, output, limits, options=None, verifier=None)
                 if not isinstance(candidate, dict):
                     raise Abstain("Follow-up proposal must be a JSON object")
                 call["proposals"] = {
-                    "simplification": digest({name: candidate["simplification"].get(name)
-                                              for name in ("property", "goal")})
-                    if isinstance(candidate.get("simplification"), dict) else None,
-                    "fix": digest({name: candidate["fix"].get(name)
-                                   for name in ("body", "old", "new", "description", "caveat")})
-                    if isinstance(candidate.get("fix"), dict) else None,
+                    key: digest({name: candidate[key].get(name) for name in proposal_fields(backend, key)})
+                    if isinstance(candidate.get(key), dict) else None for key in ("simplification", "fix")
                 }
                 save(directory / "proposal.json", candidate)
             except (Abstain, ValueError, KeyError, TypeError, TimeoutError, ResourcesExhausted) as exc:
@@ -341,8 +360,8 @@ async def run(report, bundle, chat, output, limits, options=None, verifier=None)
                 continue
             feedback = {}
             for key, enabled, check in (
-                ("simplification", options.simplify, check_simplification),
-                ("fix", options.fixes, check_fix),
+                ("simplification", options.simplify, simplify_check),
+                ("fix", options.fixes, fix_check),
             ):
                 if not enabled or result[key]["status"] == "checked":
                     continue
@@ -352,7 +371,7 @@ async def run(report, bundle, chat, output, limits, options=None, verifier=None)
                     if remaining <= operations * 21:
                         raise ResourcesExhausted("Follow-up wall-time budget exhausted")
                     # Each verifier worker has up to 20 seconds of process overhead.
-                    active = verifier or Dafny(min(limits.verifier_timeout, int(remaining / operations) - 20))
+                    active = verifier or verifier_type(min(limits.verifier_timeout, int(remaining / operations) - 20))
                     value = candidate.get(key)
                     if not isinstance(value, dict):
                         raise Abstain(f"No {key} candidate was supplied")
@@ -363,9 +382,12 @@ async def run(report, bundle, chat, output, limits, options=None, verifier=None)
                     checked["attempt"] = attempt + 1
                     result[key] = checked
                     if checked["status"] != "checked":
-                        feedback[key] = {name: str(check_result.get("stderr") or check_result.get("stdout")
-                                                  or check_result.get("outcome"))[:1500]
-                                         for name, check_result in checked["checks"].items()}
+                        feedback[key] = {
+                            name: str(check_result.get("errors") or check_result.get("stderr")
+                                      or check_result.get("stdout") or check_result.get("outcome"))[:1500]
+                            for name, proof in checked["checks"].items()
+                            for check_result in [proof.get("result", proof)]
+                        }
                 except (Abstain, ValueError, KeyError, TypeError, ResourcesExhausted) as exc:
                     result[key] = {"status": "not-established", "diagnostic": str(exc)}
                     feedback[key] = str(exc)[:2000]

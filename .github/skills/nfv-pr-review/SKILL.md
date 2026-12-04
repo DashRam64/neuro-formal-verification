@@ -48,7 +48,9 @@ and repository variable `NFV_BACKEND`, using a stable release that supports it.
 Preserve the selection on upgrades. Trusted setup installs the selected pinned
 verifier. Lean uses 4.19.0 and bundled Std only, with whole-model freezing,
 kernel/axiom-checked proofs, and separate domain/witness evidence. Its assumptions
-stay frozen and optional simplification/candidate-fix follow-ups are unavailable.
+stay frozen. Both backends support separately checked simplification and
+candidate-fix follow-ups through the shared `NFV_SIMPLIFY_REFUTATIONS` and
+`NFV_CHECK_FIXES` flags; Lean uses native kernel-checked tactic proofs.
 Never silently fall back to Dafny; unsupported source semantics must fail model
 validation. No paid inference or pilot is authorized merely by choosing a backend.
 
@@ -70,6 +72,10 @@ Guide the user through secure token entry; never receive or display token values
 Create the installation branch, commit and push it, and open a **draft PR**.
 Use the selected release's `workflow/install.py` `COMPILER` pin and compile both
 workflows; do not substitute the development compiler for an older release.
+Apply that release's documented post-compilation policy too. Releases using
+gh-aw v1.4.5 require `python workflow/install.py --harden-locks` after compilation;
+the installer does this automatically. Never broaden caller permissions to
+accommodate the compiler's unused OIDC grants.
 
 Read back `NFV_MODEL`, `NFV_BACKEND` (unset means `dafny`), both installed package pins, required
 secret names, all three billing permissions and workflow state. Report observed
@@ -114,6 +120,7 @@ look for `missing_tool` safe outputs.
 | Symptom | Cause and fix |
 |---|---|
 | Both inference sessions skipped | Check the release gate, draft/fork eligibility, workflows in the target branch/merge ref and existing admission/report comments. Repeated readiness events do not retry an admitted PR. |
+| Daily AI-credit guard blocked review | The review was not performed. Check activation's recorded usage and conservative estimates, which are not provider billing. Keep the guard and existing limits. Main-session blocks fail before reserving an attempt; source-context blocks retain the existing reservation. Older green runs may still have skipped both agents; upgrade rather than treating green as completion. |
 | `status: superseded` | The default strict collector detected an obsolete snapshot. Installed collectors must use `--event-snapshot`; do not fabricate a completed review or delete a reservation to retry. |
 | Activation fails on secrets | PAT billing requires `COPILOT_GITHUB_TOKEN`; organization billing needs an organization-owned target and the approved billing policy. Neither mode needs a release credential. |
 | Organization inference is denied | Confirm an organization-owned target, the organization CLI-billing policy, allowed model and all three `copilot-requests: write` entries. Do not silently fall back to a PAT. |

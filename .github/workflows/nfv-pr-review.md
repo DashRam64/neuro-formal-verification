@@ -32,9 +32,10 @@ permissions:
   copilot-requests: none
 engine:
   id: copilot
+  version: "1.0.103"
   model: ${{ vars.NFV_MODEL }}
   copilot-sdk: true
-  driver: nfv-plugin/workflow/sandbox_driver.cjs
+  driver: nfv-plugin/workflow/sandbox_driver.py
   env:
     GH_AW_HARNESS_MAX_RETRIES: "0"
 max-turns: 500
@@ -56,6 +57,17 @@ jobs:
     outputs:
       admitted: ${{ steps.admit.outputs.admitted }}
     steps:
+      - name: Fail if the daily AI-credit guard blocked review
+        if: needs.activation.outputs.daily_ai_credits_exceeded == 'true'
+        env:
+          NFV_AIC_TOTAL: ${{ needs.activation.outputs.daily_ai_credits_total }}
+          NFV_AIC_ESTIMATED: ${{ needs.activation.outputs.daily_ai_credits_estimated }}
+          NFV_AIC_THRESHOLD: ${{ needs.activation.outputs.daily_ai_credits_threshold }}
+        run: |
+          message="NFV review was not performed: the daily AI-credit guard blocked review. Accounted total: $NFV_AIC_TOTAL AIC; conservative estimates included in total: $NFV_AIC_ESTIMATED AIC; threshold: $NFV_AIC_THRESHOLD AIC. The remainder is recorded usage, not provider billing. See activation's accounting summary."
+          echo "::error::$message"
+          printf '%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
       - uses: actions/checkout@v7.0.1
         with:
           repository: microsoft/neuro-formal-verification
@@ -87,7 +99,8 @@ jobs:
       pull-requests: read
       copilot-requests: none
     uses: ./.github/workflows/nfv-source-context.lock.yml
-    secrets: inherit
+    secrets:
+      COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
   agent:
     needs: [nfv_admission, repository_context]
 network:
@@ -315,11 +328,14 @@ Lean uses pinned Lean 4.19.0 with bundled Std, never a Dafny fallback. Its whole
 model and property stay frozen while separate kernel-checked proofs establish
 verification or refutation, plus nonempty input-domain or concrete-witness checks.
 Unsupported semantics are model-validation failures, not successful abstractions.
-Lean does not run assumption minimization or the optional follow-ups below.
+Lean does not run assumption minimization.
 
-Accepted Dafny refutations additionally receive bounded, default-on shorter-property
+Accepted refutations from either backend receive bounded, default-on shorter-property
 and model-checked candidate-fix follow-ups. The trusted plugin validates these
 separately without changing whole-property acceptance or outcome counts. The
 repository variables `NFV_SIMPLIFY_REFUTATIONS` and `NFV_CHECK_FIXES` independently
-disable them when set to `false`. Source patches are suggestions, never applied,
+disable them when set to `false`, with no backend-specific flags. Lean uses
+separate tactic-only kernel/axiom checks on the frozen or entry-body-patched
+model, preserving the complete property, assumptions and helpers.
+Source patches are suggestions, never applied,
 compiled or executed, and are not source-verified fixes.

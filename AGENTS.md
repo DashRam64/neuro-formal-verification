@@ -78,8 +78,9 @@ with `gpt-5.6-sol` and 206 entries each.
   tactic-only proofs with kernel-axiom inspection. Verification also requires a
   nonempty-domain proof; refutation requires both the whole negation and a
   concrete feasible, violating witness proof. Never use Dafny surgery/repairs
-  for Lean. All Lean assumptions remain frozen; optional simplification and
-  candidate-fix follow-ups are Dafny-only.
+  for Lean. All Lean assumptions remain frozen. Both backends use the shared
+  `NFV_SIMPLIFY_REFUTATIONS` and `NFV_CHECK_FIXES` flags for optional follow-ups;
+  Lean checks separate tactic-only kernel proofs, never Dafny transformations.
   After acceptance, optional refutation follow-ups may separately prove a
   shorter display projection and an entry-body repair of the complete property.
   They never replace or split the accepted property, weaken its domain/helpers,
@@ -204,7 +205,10 @@ with `gpt-5.6-sol` and 206 entries each.
 - Edit either `.github/workflows/nfv-pr-review.md` or `nfv-source-context.md`,
   then recompile the affected workflow and commit both the
   `.md` and `.lock.yml`, plus `.github/aw/actions-lock.json` if it changes:
-  `gh aw compile nfv-pr-review --approve` (locks are built with gh aw v1.2.2).
+  `gh aw compile nfv-source-context nfv-pr-review --approve`, then
+  `python workflow/install.py --harden-locks`. PR locks use pinned gh-aw v1.4.5;
+  the hardener checks and removes unused OIDC grants rather than broadening the
+  reusable caller's permissions. The independent benchmark lock stays on v1.2.2.
 - Reviews start on non-draft `opened` and `ready_for_review` events targeting any
   branch in the onboarded repository from same-repository branches only.
   Fork PRs are skipped before admission or inference. The `pull_request`
@@ -280,7 +284,7 @@ with `gpt-5.6-sol` and 206 entries each.
 - The firewall blocks the Copilot SDK's CLI download inside an agent sandbox.
   The SDK engine provisions and supervises its trusted CLI sidecar. NFV connects
   through `COPILOT_SDK_URI` with its per-run connection token instead of starting
-  another CLI. The Node driver supervises NFV's installed Python environment
+  another CLI. The Python driver supervises NFV's installed Python environment
   without replacing its pinned SDK.
 - Nested SDK sessions require explicit provider configuration; do not rely on
   `COPILOT_PROVIDER_*` environment variables alone. Pass

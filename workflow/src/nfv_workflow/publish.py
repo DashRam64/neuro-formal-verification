@@ -525,8 +525,6 @@ def analysis_comment(report, bundle, evidence_url, presentation=None, followups=
         mappings = validate_artifact(presentation, report, bundle)
     enrichments = {}
     if followups is not None:
-        if report.get("backend") == "lean":
-            raise Abstain("Dafny follow-ups cannot be attached to a Lean review")
         from .followups import validate_artifact as validate_followups
         enrichments = validate_followups(followups, report, bundle)
     repo, commit = repository(ident["repository"]), sha(ident["source_sha"])
@@ -568,8 +566,8 @@ def analysis_comment(report, bundle, evidence_url, presentation=None, followups=
     ]
     if backend == "lean":
         lines.append("**Backend: Lean 4.** Complete-property kernel proofs include separate input-domain "
-                     "or concrete-witness checks. Assumptions stay frozen; optional simplification "
-                     "and candidate-fix follow-ups are not supported.")
+                     "or concrete-witness checks. Assumptions stay frozen; optional follow-ups "
+                     "have separate kernel-checked evidence.")
     if report.get("selection_omissions"):
         lines.append(f"**Selection limit:** {len(report['selection_omissions'])} additional candidate "
                      "checks were not selected within the ten-property budget.")

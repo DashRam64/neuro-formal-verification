@@ -8,10 +8,16 @@ evidence, publish, or generate Markdown. Return only the JSON schema below.
 Use exactly the keys shown for each variant. Do not add "value" to input
 records: witness values are already fixed in the supplied evidence. Do not
 add "expected" or "actual" to failure; its only keys are expression and anchors.
+Return exactly one JSON object, once, without commentary, repeated objects,
+Markdown fences or text after the closing brace.
 
 Reverse-map EVERY witness key without renaming it or changing its value. A
 source expression must be copied verbatim from a captured source line and have
 an exact anchor (excerpt is the whole line after the numbered_lines "N| ").
+Preserve the whole source line in excerpt, including leading indentation.
+An expression identifies the source input, not its witness value: when witness
+key n has value 0 and the captured declaration is def f(n), expression is n,
+not 0. The renderer attaches the fixed value separately.
 Use the source-language variable, field, call or condition that the input
 represents, not a translated formal-model predicate such as isUninterpApp. Preserve
 polarity and meaning: only map when the SAME supplied value is a justified
@@ -36,6 +42,10 @@ anchor it, and include it verbatim in explanation. Explain what the accepted
 refutation implies conditionally; never claim execution of source code, an
 execution trace, established source correspondence, or a source-confirmed bug.
 Use 2-4 sentences. Do not mention model-only input, helper or result identifiers.
+The supplied presentation_constraints.model_only_identifiers is the exact list
+rejected by validation in visible explanations, labels and reasons. Avoid every
+listed token, even in ordinary prose. In particular, if Lean's reserved output
+name result is listed, say "returned value" instead of "result".
 Abstractions must stay explicitly labeled; do not assert reconstructed concrete
 values for unmapped state. Describe the conditional scenario concisely with
 "If ..." rather than discussing model/source distinctions, AST correspondence,
