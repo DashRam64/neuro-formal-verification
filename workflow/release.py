@@ -12,12 +12,12 @@ import subprocess
 REPOSITORY = "microsoft/neuro-formal-verification"
 
 
-def api(path, payload=None, paginate=False):
+def api(path, payload=None, paginate=False, method="POST"):
     args = ["gh", "api", path]
     if paginate:
         args += ["--paginate", "--slurp"]
     if payload is not None:
-        args += ["--method", "POST", "--input", "-"]
+        args += ["--method", method, "--input", "-"]
     result = subprocess.run(
         args, input=json.dumps(payload) if payload is not None else None,
         text=True, capture_output=True, timeout=120,
@@ -45,12 +45,22 @@ def next_tag(releases, bump):
     return "v" + ".".join(map(str, version))
 
 
+def verify_tag(prefix, tag, sha):
+    resolved = api(f"{prefix}/git/ref/tags/{tag}")["object"]
+    while resolved["type"] == "tag":
+        resolved = api(f"{prefix}/git/tags/{resolved['sha']}")["object"]
+    if resolved["type"] != "commit" or resolved["sha"] != sha:
+        raise ValueError("Release tag does not resolve to the approved snapshot; inspect release manually")
+
+
 def publish(environment):
     if (environment["GITHUB_REPOSITORY"] != REPOSITORY
             or environment["GITHUB_REF"] != "refs/heads/dev"
             or environment["GITHUB_EVENT_NAME"] != "workflow_dispatch"
             or environment["RELEASE_APPROVALS_COMPLETE"] != "true"):
         raise ValueError("Release requires an approved manual dispatch from this repository's dev branch")
+    if environment["GITHUB_RUN_ATTEMPT"] != "1":
+        raise ValueError("Release reruns are disabled; reconcile any existing tag/release before a new dispatch")
     sha = environment["GITHUB_SHA"]
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("Release snapshot must be a full commit SHA")
@@ -73,13 +83,13 @@ def publish(environment):
         raise ValueError(f"{tag} already exists; refusing to reuse or move a release tag")
     if api(f"{prefix}/git/ref/heads/dev")["object"]["sha"] != sha:
         raise ValueError("dev advanced during release preparation; review and dispatch again")
+    api(f"{prefix}/git/refs", {"ref": f"refs/tags/{tag}", "sha": sha})
     release = api(f"{prefix}/releases", {
         "tag_name": tag,
         "target_commitish": sha,
         "name": f"NFV {tag}",
-        "draft": False,
+        "draft": True,
         "prerelease": False,
-        "make_latest": "true",
         "generate_release_notes": True,
         "body": (
             f"Reviewed dev snapshot: `{sha}`.\n\n"
@@ -89,11 +99,10 @@ def publish(environment):
             "for AW and Docker usage and runtime requirements."
         ),
     })
-    resolved = api(f"{prefix}/git/ref/tags/{tag}")["object"]
-    while resolved["type"] == "tag":
-        resolved = api(f"{prefix}/git/tags/{resolved['sha']}")["object"]
-    if resolved["type"] != "commit" or resolved["sha"] != sha:
-        raise ValueError("Published tag does not resolve to the approved snapshot; inspect release manually")
+    verify_tag(prefix, tag, sha)
+    release = api(f"{prefix}/releases/{release['id']}",
+                  {"draft": False, "make_latest": "true"}, method="PATCH")
+    verify_tag(prefix, tag, sha)
     print(release["html_url"])
     with open(environment["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write(f"Published [{tag}]({release['html_url']}) from `{sha}`.\n")

@@ -219,13 +219,13 @@ class DispatchReleaseTests(unittest.TestCase):
         return {
             "GITHUB_REPOSITORY": self.release.REPOSITORY, "GITHUB_REF": "refs/heads/dev",
             "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_SHA": "a" * 40,
-            "RELEASE_APPROVALS_COMPLETE": "true", "RELEASE_BUMP": "patch",
+            "GITHUB_RUN_ATTEMPT": "1", "RELEASE_APPROVALS_COMPLETE": "true", "RELEASE_BUMP": "patch",
         }
 
     def test_only_approved_manual_dev_dispatches_reach_the_api(self):
         for key, value in (("GITHUB_REPOSITORY", "other/repo"), ("GITHUB_REF", "refs/heads/feature"),
                            ("GITHUB_EVENT_NAME", "push"), ("RELEASE_APPROVALS_COMPLETE", "false"),
-                           ("GITHUB_SHA", "dev")):
+                           ("GITHUB_SHA", "dev"), ("GITHUB_RUN_ATTEMPT", "2")):
             with self.subTest(key=key), patch.object(self.release, "api") as api:
                 environment = self.environment()
                 environment[key] = value
@@ -242,6 +242,9 @@ class DispatchReleaseTests(unittest.TestCase):
             [[self.stable("v0.1.2")]],
             [],
             {"object": {"sha": "a" * 40}},
+            {"ref": "refs/tags/v0.1.3", "object": {"type": "commit", "sha": "a" * 40}},
+            {"id": 13},
+            {"object": {"type": "commit", "sha": "a" * 40}},
             {"html_url": "https://github.com/microsoft/neuro-formal-verification/releases/tag/v0.1.3"},
             {"object": {"type": "commit", "sha": "a" * 40}},
         ]
@@ -251,11 +254,15 @@ class DispatchReleaseTests(unittest.TestCase):
                 patch.object(self.release, "api", side_effect=self.responses()) as api:
             environment = {**self.environment(), "GITHUB_STEP_SUMMARY": str(Path(temporary) / "summary")}
             self.release.publish(environment)
-            payload = api.call_args_list[5].args[1]
+            self.assertEqual(api.call_args_list[5].args[1],
+                             {"ref": "refs/tags/v0.1.3", "sha": "a" * 40})
+            payload = api.call_args_list[6].args[1]
             self.assertEqual(payload["tag_name"], "v0.1.3")
             self.assertEqual(payload["target_commitish"], "a" * 40)
             self.assertTrue(payload["generate_release_notes"])
-            self.assertFalse(payload["draft"])
+            self.assertTrue(payload["draft"])
+            self.assertEqual(api.call_args_list[8].args[1], {"draft": False, "make_latest": "true"})
+            self.assertEqual(api.call_args_list[8].kwargs, {"method": "PATCH"})
             self.assertIn("v0.1.3", Path(environment["GITHUB_STEP_SUMMARY"]).read_text())
 
     def test_no_publication_without_successful_matching_ci_or_with_conflicting_tag(self):
@@ -284,13 +291,30 @@ class DispatchReleaseTests(unittest.TestCase):
                     self.release.publish(self.environment())
                 self.assertTrue(all(len(call.args) == 1 for call in api.call_args_list))
 
+    def test_competing_tag_creation_fails_without_creating_a_release(self):
+        responses = self.responses()[:5] + [RuntimeError("Reference already exists")]
+        with patch.object(self.release, "api", side_effect=responses) as api:
+            with self.assertRaisesRegex(RuntimeError, "Reference already exists"):
+                self.release.publish(self.environment())
+            self.assertEqual(api.call_count, 6)
+            self.assertEqual(sum(len(call.args) == 2 for call in api.call_args_list), 1)
+
+    def test_draft_tag_mismatch_never_promotes_the_release(self):
+        responses = self.responses()
+        responses[7]["object"]["sha"] = "b" * 40
+        with patch.object(self.release, "api", side_effect=responses) as api:
+            with self.assertRaisesRegex(ValueError, "does not resolve"):
+                self.release.publish(self.environment())
+            self.assertEqual(api.call_count, 8)
+            self.assertFalse(any(call.kwargs.get("method") == "PATCH" for call in api.call_args_list))
+
     def test_published_tag_mismatch_fails_without_retrying_or_moving_it(self):
         responses = self.responses()
         responses[-1]["object"]["sha"] = "b" * 40
         with patch.object(self.release, "api", side_effect=responses) as api:
             with self.assertRaisesRegex(ValueError, "does not resolve"):
                 self.release.publish(self.environment())
-            self.assertEqual(sum(len(call.args) == 2 for call in api.call_args_list), 1)
+            self.assertEqual(sum(call.kwargs.get("method") == "PATCH" for call in api.call_args_list), 1)
 
 
 if __name__ == "__main__":

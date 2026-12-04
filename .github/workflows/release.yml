@@ -47,6 +47,10 @@ jobs:
             echo "::error::Confirm required release approvals and exact-snapshot publication review before dispatch."
             exit 1
           fi
+          if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+            echo "::error::Release reruns are disabled. Reconcile any existing tag/release before a new dispatch."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}

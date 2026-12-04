@@ -71,9 +71,15 @@ change package-version metadata, client runtime pins or existing tags.
 The exact `dev` commit captured at dispatch must have successful push CI from
 `ci.yml`. Wait for that CI before dispatching. The workflow fails if `dev`
 advances during preparation, CI is incomplete/unsuccessful, or the next tag
-already exists. Review the current snapshot before dispatching again; it never
-moves an existing tag or retries publication automatically. Release requests
-are serialized without cancelling an active release.
+already exists. Tag creation is atomic: a competing tag creator makes the run
+fail rather than reusing its tag. The workflow creates a draft release and
+verifies the tag before public promotion. Configure tag rules to restrict
+changes to release tags; the workflow itself never moves or deletes them.
+Rerunning a workflow attempt is rejected before API access, including after an
+ambiguous API failure. Inspect any retained tag/draft or published release and
+reconcile its state before approving a fresh dispatch. No automatic cleanup or
+publication retries occur. Release requests are serialized without cancelling
+an active release.
 
 Equivalent CLI dispatch:
 
