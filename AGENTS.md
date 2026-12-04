@@ -205,7 +205,10 @@ with `gpt-5.6-sol` and 206 entries each.
 - Edit either `.github/workflows/nfv-pr-review.md` or `nfv-source-context.md`,
   then recompile the affected workflow and commit both the
   `.md` and `.lock.yml`, plus `.github/aw/actions-lock.json` if it changes:
-  `gh aw compile nfv-pr-review --approve` (locks are built with gh aw v1.2.2).
+  `gh aw compile nfv-source-context nfv-pr-review --approve`, then
+  `python workflow/install.py --harden-locks`. PR locks use pinned gh-aw v1.4.5;
+  the hardener checks and removes unused OIDC grants rather than broadening the
+  reusable caller's permissions. The independent benchmark lock stays on v1.2.2.
 - Reviews start on non-draft `opened` and `ready_for_review` events targeting any
   branch in the onboarded repository from same-repository branches only.
   Fork PRs are skipped before admission or inference. The `pull_request`

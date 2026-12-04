@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -107,11 +108,11 @@ class FakeCLI:
             if rest[0] == "install":
                 self.extension_installed = True
                 return 0, ""
-            return 0, "gh aw\tgithub/gh-aw\tv1.2.2" if self.extension_installed else ""
+            return 0, f"gh aw\tgithub/gh-aw\t{INSTALL.COMPILER}" if self.extension_installed else ""
         if command == "aw":
             if rest[0] == "version":
                 return 0, "gh aw version " + ("v0.88.7" if self.case.get("wrong_compiler")
-                                             else self.case.get("installed_compiler", "v1.2.2"))
+                                             else self.case.get("installed_compiler", INSTALL.COMPILER))
             if rest[0] == "add":
                 self.installed = True
                 for path in (*INSTALL.WORKFLOW_FILES, ".github/aw/actions-lock.json"):
@@ -121,7 +122,7 @@ class FakeCLI:
                     file.parent.mkdir(parents=True, exist_ok=True)
                     pin = "d" * 40 if self.case.get("wrong_package") else RELEASE
                     text = self.source(path, pin) if path in INSTALL.WORKFLOW_FILES else json.dumps(
-                        {"entries": {"github/gh-aw-actions/setup@v1.2.2": {"sha": "c" * 40}}})
+                        {"entries": {f"github/gh-aw-actions/setup@{INSTALL.COMPILER}": {"sha": "c" * 40}}})
                     file.write_text(text, encoding="utf-8")
                 for path in INSTALL.SHARED_FILES:
                     file = self.root / path
@@ -138,6 +139,14 @@ class FakeCLI:
                 attributes.write_bytes(before + (rule + "\n").encode())
                 return 0, "Installed (fixture)"
             if rest[0] == "compile":
+                if self.case.get("installed_compiler", INSTALL.COMPILER) == INSTALL.COMPILER:
+                    for path in INSTALL.WORKFLOW_FILES:
+                        if path.endswith(".lock.yml") and (self.root / path).exists():
+                            file = self.root / path
+                            lock = re.sub(
+                                r"(?ms)(^  (?:activation|conclusion):\n.*?^    permissions:\n)",
+                                r"\1      id-token: write\n", file.read_text(encoding="utf-8"))
+                            file.write_text(lock, encoding="utf-8", newline="\n")
                 if self.case.get("expected_billing"):
                     for path in INSTALL.BILLING_SCOPES:
                         source = (self.root / path).read_text(encoding="utf-8")
@@ -229,7 +238,7 @@ class FakeCLI:
                     return 1, "HTTP 404: Not Found"
                 pin = "d" * 40 if self.case.get("wrong_package") else RELEASE
                 path = endpoint.split("/contents/", 1)[1].split("?", 1)[0]
-                text = (self.case.get("release_installer", 'COMPILER = "v1.2.2"\n')
+                text = (self.case.get("release_installer", f'COMPILER = "{INSTALL.COMPILER}"\n')
                         if path == "workflow/install.py" else self.source(path, pin))
                 return 0, json.dumps({
                     "type": "file", "encoding": "base64",
@@ -239,6 +248,114 @@ class FakeCLI:
 
 
 class InstallerTests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("NFV_GH_AW_RUNTIME") and shutil.which("node"),
+                         "Requires Node.js and NFV_GH_AW_RUNTIME pointing to pinned gh-aw actions/setup/js")
+    def test_pinned_runtime_accounts_for_skipped_and_unresolved_reusable_review(self):
+        root = Path(__file__).parent / ".general-scratch" / uuid.uuid4().hex
+        root.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, root)
+        script = r"""
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const runtime = path.resolve(process.argv[2]);
+const { getRunAIC } = require(path.join(runtime, "check_daily_aic_workflow_guardrail.cjs"));
+const { scanDailyAIC } = require(path.join(runtime, "daily_aic_scan.cjs"));
+global.core = { info() {}, warning() {}, debug() {} };
+const now = Date.parse("2026-12-03T00:00:00Z");
+const timestamp = new Date(now - 60000).toISOString();
+const run = { id: 1, run_attempt: 1, status: "completed", conclusion: "success",
+              workflow_id: 7, created_at: timestamp, updated_at: timestamp };
+let listings = 0;
+const artifactClient = {
+  async listArtifacts() { listings++; return { artifacts: [] }; },
+  async downloadArtifact() { assert.fail("No artifact should be downloaded"); },
+};
+async function scan(conclusion) {
+  let id = 0;
+  const jobs = ["", "repository_context / "].flatMap(prefix =>
+    ["activation", "agent", "detection", "conclusion"].map(name => ({
+      id: ++id, job_id: name, name: prefix + name, status: "completed", run_attempt: 1,
+      conclusion: ["activation", "conclusion"].includes(name) ? "success" :
+                  prefix ? "skipped" : name === "agent" ? conclusion : "skipped",
+      started_at: timestamp, completed_at: timestamp,
+    })));
+  const github = { rest: { actions: {
+    async getWorkflowRun() { return { data: { workflow_id: 7 } }; },
+    async listJobsForWorkflowRun() { return { data: { jobs } }; },
+  } } };
+  const budget = { async request(operation) { return operation(); },
+                   snapshot() { return { requests: 2 }; } };
+  return scanDailyAIC({
+    github, budget, artifactClient, getRunAIC,
+    context: { repo: { owner: "example", repo: "project" }, runId: 99 },
+    async listPage() { return { lookupMode: "workflow_id", sourceRunCount: 1,
+                                response: { data: { workflow_runs: [run] } } }; },
+    fallbackAIC: 1000, now, cachePath: path.join(process.argv[3], conclusion + ".jsonl"),
+  });
+}
+(async () => {
+  const skipped = (await scan("skipped")).countedRuns[0];
+  assert.equal(skipped.aic, 0);
+  assert.equal(skipped.accountingReason, "confirmed_zero");
+  assert.equal(skipped.source, "recorded");
+  assert.equal(listings, 0);
+  const executed = (await scan("success")).countedRuns[0];
+  assert.equal(executed.aic, 1000);
+  assert.equal(executed.source, "estimated");
+  assert.equal(listings, 1);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(
+            ["node", "-", str(Path(os.environ["NFV_GH_AW_RUNTIME"]).resolve()), str(root.resolve())],
+            input=script, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_lock_hardening_is_repeatable_and_only_removes_unused_grants(self):
+        for path in INSTALL.BILLING_SCOPES:
+            authored = (SOURCE.parents[1] / path).read_text(encoding="utf-8")
+            lock_path = path.replace(".md", ".lock.yml")
+            hardened = (SOURCE.parents[1] / lock_path).read_text(encoding="utf-8")
+            generated = re.sub(
+                r"(?ms)(^  (?:activation|conclusion):\n.*?^    permissions:\n)",
+                r"\1      id-token: write # Request an OIDC token for authenticated services.\n",
+                hardened,
+            )
+            self.assertEqual(generated.count("      id-token: write"), 2)
+            self.assertEqual(INSTALL.harden_workflow_lock(generated, authored), hardened)
+            self.assertEqual(INSTALL.harden_workflow_lock(hardened, authored), hardened)
+            for feature in ("admission: true", "observability:", "connectors:", "id-token: write",
+                            "experiments:", "github-app:", "workload-identity:"):
+                with self.subTest(path=path, feature=feature), self.assertRaises(INSTALL.InstallError):
+                    INSTALL.harden_workflow_lock(generated, authored.replace("---\n", f"---\n{feature}\n", 1))
+            for unsafe in (
+                generated.replace('"admission":false', '"admission":true'),
+                generated.replace('"compiler_version":"v1.4.5"', '"compiler_version":"v1.4.6"'),
+                generated + "\n  unexpected:\n    permissions:\n      id-token: write\n",
+                generated + "\n        run: echo $ACTIONS_ID_TOKEN_REQUEST_TOKEN\n",
+                generated + "\n        run: node connector_azure_oidc.cjs\n",
+                generated + "\n        run: node conclusion_admission.cjs\n",
+            ):
+                with self.subTest(path=path), self.assertRaises(INSTALL.InstallError):
+                    INSTALL.harden_workflow_lock(unsafe, authored)
+
+    def test_hardening_validates_both_locks_before_writing_either(self):
+        root = Path(__file__).parent / ".general-scratch" / uuid.uuid4().hex
+        root.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, root)
+        for path in INSTALL.WORKFLOW_FILES:
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((SOURCE.parents[1] / path).read_bytes())
+        first = root / INSTALL.WORKFLOW_FILES[1]
+        generated = first.read_text(encoding="utf-8").replace(
+            "    permissions:\n", "    permissions:\n      id-token: write\n", 1)
+        first.write_text(generated, encoding="utf-8", newline="\n")
+        (root / INSTALL.WORKFLOW_FILES[3]).write_text("unexpected compiler output\n")
+        with self.assertRaises(INSTALL.InstallError):
+            INSTALL.harden_workflow_locks(root)
+        self.assertEqual(first.read_text(encoding="utf-8"), generated)
+
     def run_case(self, phase="install", **case):
         trusted_ref = case.pop("trusted_ref", None)
         release_tag = case.pop("selected_release", None)
@@ -378,7 +495,7 @@ class InstallerTests(unittest.TestCase):
             "dirty": "checkout has local changes", "wrong_remote": "origin fetch and push URLs",
             "wrong_push": "origin fetch and push URLs", "wrong_branch": "Start from the target default branch",
             "missing_secret": "Missing COPILOT_GITHUB_TOKEN",
-            "behind": "local default branch differs", "wrong_compiler": "Use gh-aw v1.2.2",
+            "behind": "local default branch differs", "wrong_compiler": f"Use gh-aw {INSTALL.COMPILER}",
             "existing_install": "NFV files already exist",
         }
         for option, reason in reasons.items():
@@ -450,7 +567,7 @@ class InstallerTests(unittest.TestCase):
     def test_compiler_is_installed_only_when_absent(self):
         error, calls, _ = self.run_case(missing_extension=True)
         self.assertIsNone(error)
-        self.assertIn(["gh", "extension", "install", "github/gh-aw", "--pin", "v1.2.2"], calls)
+        self.assertIn(["gh", "extension", "install", "github/gh-aw", "--pin", INSTALL.COMPILER], calls)
 
     def test_selected_release_controls_compiler_not_running_installer(self):
         for missing in (False, True):
@@ -488,7 +605,7 @@ class InstallerTests(unittest.TestCase):
         error, _, _ = self.run_case(version_stderr=True)
         self.assertIsNone(error)
         error, calls, _ = self.run_case(version_stderr=True, wrong_compiler=True)
-        self.assertIn("Use gh-aw v1.2.2", error)
+        self.assertIn(f"Use gh-aw {INSTALL.COMPILER}", error)
         self.assertFalse(any(call[:2] == ["git", "switch"] for call in calls))
 
     def test_shared_assets_and_existing_action_pins_are_preserved(self):
@@ -498,7 +615,7 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual((self.last_root / path).read_bytes(), b"Existing asset with 2-hour schedule\r\n")
         entries = json.loads((self.last_root / INSTALL.ACTION_LOCK).read_text())["entries"]
         self.assertEqual(entries["existing@v1"], {"sha": "b" * 40})
-        self.assertIn("github/gh-aw-actions/setup@v1.2.2", entries)
+        self.assertIn(f"github/gh-aw-actions/setup@{INSTALL.COMPILER}", entries)
 
     def test_shared_assets_are_restored_on_compile_failure_or_pin_conflict(self):
         for case, reason in (({"compile_failure": True}, "Compilation rejected"),

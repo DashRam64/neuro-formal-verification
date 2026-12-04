@@ -56,6 +56,17 @@ jobs:
     outputs:
       admitted: ${{ steps.admit.outputs.admitted }}
     steps:
+      - name: Fail if the daily AI-credit guard blocked review
+        if: needs.activation.outputs.daily_ai_credits_exceeded == 'true'
+        env:
+          NFV_AIC_TOTAL: ${{ needs.activation.outputs.daily_ai_credits_total }}
+          NFV_AIC_ESTIMATED: ${{ needs.activation.outputs.daily_ai_credits_estimated }}
+          NFV_AIC_THRESHOLD: ${{ needs.activation.outputs.daily_ai_credits_threshold }}
+        run: |
+          message="NFV review was not performed: the daily AI-credit guard blocked review. Accounted total: $NFV_AIC_TOTAL AIC; conservative estimates included in total: $NFV_AIC_ESTIMATED AIC; threshold: $NFV_AIC_THRESHOLD AIC. The remainder is recorded usage, not provider billing. See activation's accounting summary."
+          echo "::error::$message"
+          printf '%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
       - uses: actions/checkout@v7.0.1
         with:
           repository: microsoft/neuro-formal-verification
@@ -87,7 +98,8 @@ jobs:
       pull-requests: read
       copilot-requests: none
     uses: ./.github/workflows/nfv-source-context.lock.yml
-    secrets: inherit
+    secrets:
+      COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
   agent:
     needs: [nfv_admission, repository_context]
 network:

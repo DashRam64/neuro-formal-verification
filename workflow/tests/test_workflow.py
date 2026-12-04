@@ -1361,6 +1361,84 @@ class TemplateTests(unittest.TestCase):
             template = (self.template / f"{name}.md").read_text(encoding="utf-8")
             self.assertIn('--event "$GITHUB_EVENT_PATH" --event-snapshot', template)
 
+    def test_budget_failure_precedes_admission_and_keeps_eligible_context_runnable(self):
+        for name, job in (("nfv-pr-review", "nfv_admission"),
+                          ("nfv-source-context", "nfv_budget_status")):
+            for suffix in (".md", ".lock.yml"):
+                with self.subTest(name=name, suffix=suffix):
+                    source = (self.template / (name + suffix)).read_text(encoding="utf-8")
+                    block = re.search(rf"(?ms)^  {job}:\n(.*?)(?=^  \w|\Z)", source)[1]
+                    condition = re.search(r"(?m)^    if: (.*(?:\n      [^\n]*)*)", block)[1]
+                    self.assertTrue(condition.startswith(("vars.NFV_RELEASE_SHA", ">\n")))
+                    # The gate job must succeed under budget, not be skipped and
+                    # consequently skip the agent that depends on every custom job.
+                    self.assertNotIn("daily_ai_credits", condition)
+                    self.assertRegex(block, r"needs: (?:\[activation\]|activation)\n")
+                    first = block.split("    steps:\n", 1)[1]
+                    if suffix == ".lock.yml":
+                        before_guard, first = first.split("      - name: Fail if", 1)
+                        self.assertIn("name: Configure GH_HOST for enterprise compatibility", before_guard)
+                        self.assertNotIn("uses:", before_guard)
+                        first = "      - name: Fail if" + first
+                    self.assertRegex(first, r"^\s+- name: Fail if the daily AI-credit guard blocked")
+                    self.assertIn("if: needs.activation.outputs.daily_ai_credits_exceeded == 'true'", first)
+                    self.assertIn("NFV review was not performed", first)
+                    self.assertIn("conservative estimates included in total", first)
+                    self.assertNotIn("continue-on-error", block)
+                    if job == "nfv_admission":
+                        self.assertLess(block.index("exit 1"), block.index("Reserve the PR"))
+            compiled = (self.template / (name + ".lock.yml")).read_text(encoding="utf-8")
+            agent = re.search(r"(?ms)^  agent:\n(.*?)(?=^  \w|\Z)", compiled)[1]
+            self.assertIn(f"- {job}", agent)
+            self.assertIn("needs.activation.outputs.daily_ai_credits_exceeded != 'true'", agent)
+
+    @unittest.skipUnless(shutil.which("bash"), "Requires bash for the Actions guard step")
+    def test_budget_block_scripts_fail_with_accounting_and_no_reservation(self):
+        import textwrap
+        for name in ("nfv-pr-review", "nfv-source-context"):
+            source = (self.template / (name + ".md")).read_text(encoding="utf-8")
+            step = source.split("- name: Fail if the daily AI-credit guard blocked", 1)[1]
+            script = re.search(r"run: \|\n((?:          [^\n]*\n)+)", step)[1]
+            directory = Path(__file__).parent / ".general-scratch" / uuid.uuid4().hex
+            directory.mkdir(parents=True)
+            self.addCleanup(shutil.rmtree, directory)
+            summary = directory.resolve() / "summary.txt"
+            repository = Path(__file__).parents[2]
+            environment = {**os.environ, "NFV_AIC_TOTAL": "5000", "NFV_AIC_ESTIMATED": "4000",
+                           "NFV_AIC_THRESHOLD": "5000",
+                           "GITHUB_STEP_SUMMARY": (directory.relative_to(repository) / "summary.txt").as_posix()}
+            if os.name == "nt":
+                environment["WSLENV"] = ":".join(filter(None, [
+                    environment.get("WSLENV", ""), "NFV_AIC_TOTAL", "NFV_AIC_ESTIMATED",
+                    "NFV_AIC_THRESHOLD", "GITHUB_STEP_SUMMARY",
+                ]))
+            result = subprocess.run(
+                ["bash", "-e"], input=textwrap.dedent(script).encode(), capture_output=True,
+                cwd=repository, env=environment,
+                timeout=15,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("::error::NFV review was not performed", result.stdout.decode())
+            self.assertTrue(summary.is_file(), result.stderr.decode())
+            self.assertIn("5000 AIC", summary.read_text())
+            self.assertIn("4000 AIC", summary.read_text())
+            self.assertIn("not provider billing", summary.read_text())
+            self.assertEqual([path.name for path in directory.iterdir()], ["summary.txt"])
+
+    def test_reviewer_runtime_has_fixed_accounting_and_no_oidc_escalation(self):
+        pin = "github/gh-aw-actions/setup@a83eaf07e756a15e65f669eb32d00787cf5a2569"
+        for name in ("nfv-pr-review", "nfv-source-context"):
+            lock = (self.template / (name + ".lock.yml")).read_text(encoding="utf-8")
+            self.assertIn(pin, lock)
+            self.assertNotIn("id-token:", lock)
+            self.assertNotIn("conclusion_admission.cjs", lock)
+        worker = (self.template / "nfv-source-context.lock.yml").read_text(encoding="utf-8")
+        self.assertIn("GH_AW_ACTIVATION_CHECK_RUN_ID: ${{ job.check_run_id }}", worker)
+        self.assertNotIn("INPUTS_JSON: ${{ toJSON(inputs) }}", worker)
+        caller = self.source().split("\n  repository_context:", 1)[1].split("\n  agent:", 1)[0]
+        self.assertNotIn("secrets: inherit", caller)
+        self.assertIn("COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}", caller)
+
     def test_all_target_branches_activation_rejects_forks_without_auditing_pushes(self):
         gate = re.search(r"\n  activation:\n    name: activation\n    if: >\n(.*?)\n    runs-on:",
                          self.lock(), re.DOTALL).group(1)
@@ -1478,7 +1556,7 @@ class TemplateTests(unittest.TestCase):
         self.assertIn("supervised foreground process", prompt)
         self.assertIn("There is no outer model session", prompt)
         self.assertIn('"./nfv-plugin[inference]"', source)
-        self.assertNotIn("COPILOT_GITHUB_TOKEN:", frontmatter)
+        self.assertNotIn("COPILOT_GITHUB_TOKEN:", setup.split("\nsteps:", 1)[1])
         self.assertNotIn('GITHUB_AW: "false"', source)
         self.assertNotIn("  bash:", source)
         self.assertNotIn("  edit:", source)

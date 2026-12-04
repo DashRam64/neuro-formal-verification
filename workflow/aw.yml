@@ -2,7 +2,7 @@
 # Licensed under the MIT License.
 
 manifest-version: "1"
-min-version: v1.2.2
+min-version: v1.4.5
 name: NFV PR reviewer
 emoji: 🔎
 description: Prototype PR reviewer that verifies or refutes intended properties with Dafny or Lean models (neuro-formal verification).
