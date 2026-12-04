@@ -32,9 +32,10 @@ permissions:
   copilot-requests: none
 engine:
   id: copilot
+  version: "1.0.103"
   model: ${{ vars.NFV_MODEL }}
   copilot-sdk: true
-  driver: nfv-plugin/workflow/sandbox_driver.cjs
+  driver: nfv-plugin/workflow/sandbox_driver.py
   env:
     GH_AW_HARNESS_MAX_RETRIES: "0"
 max-turns: 500

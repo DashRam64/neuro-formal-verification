@@ -44,9 +44,12 @@ conclusion `id-token: write` grants, without granting OIDC to the reusable calle
 It checks the compiler/manifest, rejects authored identity features and remaining
 OIDC consumers, validates both locks before writing, and is repeatable. Do not
 hand-edit locks or omit this step on upgrade. The installer applies it before
-committing. Source-context keeps CLI 1.0.103; the SDK driver uses the compiler's
-paired SDK 2.0.0/CLI 1.0.113. NFV's Python SDK, verifier pins and model selection
-are unchanged. Generated sandbox dependencies follow the pinned compiler.
+committing. Both workflows keep CLI 1.0.103. The review driver uses the compiler's
+Python SDK 1.0.16 harness, which shares protocol 3 with NFV's pinned Python SDK
+1.0.4; the default Node SDK 2 harness requires incompatible protocol 4.
+The driver removes the harness's `PYTHONPATH` before starting NFV's own Python
+environment. NFV's SDK, verifier pins and model selection are unchanged.
+Generated sandbox dependencies follow the pinned compiler.
 The independent benchmark worker remains on gh-aw v1.2.2.
 
 For compiler migrations, review upstream breaking changes first, then use

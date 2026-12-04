@@ -284,7 +284,7 @@ with `gpt-5.6-sol` and 206 entries each.
 - The firewall blocks the Copilot SDK's CLI download inside an agent sandbox.
   The SDK engine provisions and supervises its trusted CLI sidecar. NFV connects
   through `COPILOT_SDK_URI` with its per-run connection token instead of starting
-  another CLI. The Node driver supervises NFV's installed Python environment
+  another CLI. The Python driver supervises NFV's installed Python environment
   without replacing its pinned SDK.
 - Nested SDK sessions require explicit provider configuration; do not rely on
   `COPILOT_PROVIDER_*` environment variables alone. Pass
