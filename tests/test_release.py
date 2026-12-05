@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import hashlib
+import io
 import json
 import subprocess
 import tempfile
@@ -10,6 +11,7 @@ import textwrap
 import tomllib
 import types
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 
@@ -373,6 +375,129 @@ class DispatchReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "does not resolve"):
                 self.release.publish(self.environment())
             self.assertEqual(sum(call.kwargs.get("method") == "PATCH" for call in api.call_args_list), 1)
+
+
+class ContainerPublicationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        path = ROOT / ".github" / "workflows" / "publish-container.yml"
+        source = path.read_text(encoding="utf-8")
+        block = source.split("        run: &check-release |\n", 1)[1]
+        shell = textwrap.dedent(block.split("\n  build:\n", 1)[0])
+        code = shell.split("\n", 1)[1].rsplit("\nPY", 1)[0]
+        cls.publisher = types.ModuleType("nfv_container")
+        exec(compile(code, str(path), "exec"), cls.publisher.__dict__)
+
+    def environment(self):
+        return {
+            "GITHUB_REPOSITORY": "microsoft/neuro-formal-verification",
+            "GITHUB_REPOSITORY_ID": "1361070317", "GITHUB_REF": "refs/heads/dev",
+            "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": "1",
+            "GITHUB_ACTOR": "maintainer", "GITHUB_TRIGGERING_ACTOR": "maintainer",
+            "RELEASE_TAG": "v0.2.0",
+        }
+
+    def responses(self):
+        return [
+            {"id": 1361070317, "fork": False},
+            {"role_name": "maintain", "permission": "write"},
+            {"draft": False, "prerelease": False, "tag_name": "v0.2.0"},
+            {"object": {"type": "commit", "sha": "a" * 40}},
+            {"status": "ahead"},
+            {"workflow_runs": [{"id": 10, "head_sha": "a" * 40, "head_branch": "dev",
+                                "event": "push", "status": "completed", "conclusion": "success"}]},
+        ]
+
+    def test_publication_resolves_stable_release_once_and_binds_later_checks(self):
+        for role in ("admin", "maintain"):
+            responses = self.responses()
+            responses[1]["role_name"] = role
+            with self.subTest(role=role), patch.object(self.publisher, "api", side_effect=responses):
+                self.assertEqual(self.publisher.check(self.environment()), ("a" * 40, "v0.2.0"))
+        with patch.object(self.publisher, "api", side_effect=self.responses()):
+            with self.assertRaisesRegex(ValueError, "changed after authorization"):
+                self.publisher.check({**self.environment(), "EXPECTED_SHA": "b" * 40})
+
+    def test_untrusted_dispatches_and_tags_fail_before_api_access(self):
+        for key, value in (
+            ("GITHUB_REPOSITORY", "fork/nfv"), ("GITHUB_REPOSITORY_ID", "999"),
+            ("GITHUB_REF", "refs/tags/v0.2.0"), ("GITHUB_EVENT_NAME", "release"),
+            ("GITHUB_RUN_ATTEMPT", "2"), ("RELEASE_TAG", "dev"),
+            ("RELEASE_TAG", "v0.2.0-rc.1"), ("RELEASE_TAG", "v0.2.0\ninjected=value"),
+        ):
+            with self.subTest(key=key, value=value), patch.object(self.publisher, "api") as api:
+                with self.assertRaises(ValueError):
+                    self.publisher.check({**self.environment(), key: value})
+                api.assert_not_called()
+
+    def test_unauthorized_roles_forks_unpublished_releases_and_invalid_ci_fail_closed(self):
+        cases = []
+        for index, field, value in (
+            (0, "fork", True), (0, "id", 999), (1, "role_name", "write"),
+            (1, "role_name", "custom"), (2, "draft", True), (2, "prerelease", True),
+            (3, "object", {"type": "tree", "sha": "a" * 40}),
+            (4, "status", "diverged"),
+        ):
+            responses = self.responses()
+            responses[index][field] = value
+            cases.append(responses)
+        for field, value in (("status", "in_progress"), ("conclusion", "failure"),
+                             ("head_sha", "b" * 40), ("event", "pull_request")):
+            responses = self.responses()
+            responses[-1]["workflow_runs"][0][field] = value
+            cases.append(responses)
+        responses = self.responses()
+        responses[-1]["workflow_runs"].append({
+            **responses[-1]["workflow_runs"][0], "id": 11, "conclusion": "failure",
+        })
+        cases.append(responses)
+        for index, responses in enumerate(cases):
+            with self.subTest(case=index), patch.object(self.publisher, "api", side_effect=responses):
+                with self.assertRaises(ValueError):
+                    self.publisher.check(self.environment())
+        with patch.object(self.publisher, "api", side_effect=RuntimeError("API denied")):
+            with self.assertRaisesRegex(RuntimeError, "API denied"):
+                self.publisher.check(self.environment())
+
+    def test_triggering_actor_and_annotated_tags_are_validated(self):
+        responses = self.responses()
+        responses.insert(2, {"role_name": "write"})
+        with patch.object(self.publisher, "api", side_effect=responses):
+            with self.assertRaisesRegex(ValueError, "other must have"):
+                self.publisher.check({**self.environment(), "GITHUB_TRIGGERING_ACTOR": "other"})
+        responses = self.responses()
+        responses.insert(3, {"object": {"type": "tag", "sha": "b" * 40}})
+        with patch.object(self.publisher, "api", side_effect=responses):
+            self.assertEqual(self.publisher.check(self.environment()), ("a" * 40, "v0.2.0"))
+
+    def test_registry_preflight_only_accepts_missing_tags_not_access_errors(self):
+        path = ROOT / ".github" / "workflows" / "publish-container.yml"
+        source = path.read_text(encoding="utf-8")
+        block = source.split("          import base64\n", 1)[1]
+        code = "import base64\n" + textwrap.dedent(block.split("\n          PY\n", 1)[0])
+        missing = lambda: urllib.error.HTTPError("https://ghcr.io", 404, "Not found", {}, None)
+        for result in ("missing", "existing", "denied"):
+            replies = [io.BytesIO(b'{"token":"test-token"}')]
+            if result == "missing":
+                replies += [missing(), missing()]
+            elif result == "existing":
+                replies += [io.BytesIO()]
+            else:
+                replies += [urllib.error.HTTPError("https://ghcr.io", 403, "Denied", {}, None)]
+            environment = {"GH_TOKEN": "test-token", "GITHUB_ACTOR": "maintainer",
+                           "RELEASE_TAG": "v0.2.0", "RELEASE_SHA": "a" * 40}
+            with self.subTest(result=result), patch.dict("os.environ", environment), \
+                    patch("urllib.request.urlopen", side_effect=replies):
+                if result == "missing":
+                    exec(compile(code, str(path), "exec"), {})
+                elif result == "existing":
+                    with self.assertRaisesRegex(SystemExit, "instead of overwriting"):
+                        exec(compile(code, str(path), "exec"), {})
+                else:
+                    with self.assertRaises(urllib.error.HTTPError):
+                        exec(compile(code, str(path), "exec"), {})
+            for response in replies:
+                response.close()
 
 
 if __name__ == "__main__":
