@@ -54,6 +54,59 @@ Operational failures are retained separately from formal model outcomes.
 NFV proofs and refutations concern translated models under stated assumptions,
 not source-correctness proofs or confirmed source bugs.
 
+## Publish a release
+
+Run **Publish NFV release** (`release.yml`) from the Actions tab with branch
+**dev** selected. Both the original dispatcher and triggering actor must have
+the repository's **admin** or **maintain** role. Plain write access, triage,
+read access and unrecognized custom roles are denied. A read-only authorization
+job checks current GitHub roles before the publishing job can receive
+`contents: write`; publication checks them again. Role-lookup errors fail closed.
+Repository name, immutable numeric ID and fork status are checked: this
+workflow cannot publish from a fork, renamed copy or replacement repository.
+
+Choose **patch**, **minor** or **major**. Before dispatching, complete the
+[required release approvals and snapshot review](../CONTRIBUTING.md#before-publishing-a-release)
+outside the workflow. CI and role authorization do not supply those approvals.
+
+The workflow increments the highest published stable `vMAJOR.MINOR.PATCH`
+release, ignoring drafts and prereleases. Patch increments the last component;
+minor resets patch to zero; major resets minor and patch to zero. It publishes
+a stable GitHub release with generated notes and marks it latest. It does not
+change package-version metadata, client runtime pins or existing tags.
+
+The exact `dev` commit captured at dispatch must have successful push CI from
+`ci.yml`. Wait for that CI before dispatching. The workflow fails if `dev`
+advances during preparation, CI is incomplete/unsuccessful, or the next tag
+already exists. Tag creation is atomic: a competing tag creator makes the run
+fail rather than reusing its tag. The workflow creates a draft release and
+verifies the tag before public promotion. Configure tag rules to restrict
+changes to release tags; the workflow itself never moves or deletes them.
+Rerunning a workflow attempt is rejected before API access, including after an
+ambiguous API failure. Inspect any retained tag/draft or published release and
+reconcile its state before approving a fresh dispatch. No automatic cleanup or
+publication retries occur. Release requests are serialized without cancelling
+an active release.
+
+These checks secure this workflow, not every route to GitHub's release API.
+Repository administrators must protect `dev` and the release workflow
+against unauthorized edits, and configure tag rules restricting release-tag
+creation, updates and deletion to approved maintainers/automation. Otherwise a
+user with write access could bypass the workflow using another workflow or
+direct API calls. Changing repository-wide protections requires administrator
+access; the release workflow does not grant itself that access or change them.
+Fork execution is disabled here; this does not disable public repository forking.
+
+Equivalent CLI dispatch:
+
+```text
+gh workflow run release.yml --repo microsoft/neuro-formal-verification --ref dev -f bump=patch
+```
+
+Replace `patch` with `minor` or `major` as needed. The run summary links the
+published release and records its full source SHA. This workflow does not run
+inference.
+
 ## Installer and workflow maintenance
 
 The Linux-first [installer](install.py) needs Python 3.10+, Git and authenticated

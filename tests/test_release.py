@@ -5,8 +5,12 @@ from pathlib import Path
 import hashlib
 import json
 import subprocess
+import tempfile
+import textwrap
 import tomllib
+import types
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -186,6 +190,189 @@ class ReleaseTests(unittest.TestCase):
                         )
                     self.assertIn("Copyright (c) Microsoft Corporation.", header)
                     self.assertIn("Licensed under the MIT License.", header)
+
+
+class DispatchReleaseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        path = ROOT / ".github" / "workflows" / "release.yml"
+        block = path.read_text(encoding="utf-8").split("        run: &release-code |\n", 1)[1]
+        shell = textwrap.dedent(block.split("\n  release:\n", 1)[0])
+        command, code = shell.split("\n", 1)
+        if command != "python3 - <<'PY'":
+            raise AssertionError("Unexpected inline release interpreter")
+        code = code.rsplit("\nPY", 1)[0]
+        cls.release = types.ModuleType("nfv_release")
+        exec(compile(code, str(path), "exec"), cls.release.__dict__)
+
+    def stable(self, tag, **overrides):
+        return {"tag_name": tag, "draft": False, "prerelease": False, **overrides}
+
+    def test_numeric_version_bumps_ignore_unpublished_and_prerelease_versions(self):
+        releases = [
+            self.stable("v1.9.9"), self.stable("v1.10.3"), self.stable("v0.99.99"),
+            self.stable("v9.0.0", draft=True), self.stable("v8.0.0", prerelease=True),
+            self.stable("v7.0.0-rc.1"), self.stable("v01.0.0"),
+        ]
+        for bump, expected in (("patch", "v1.10.4"), ("minor", "v1.11.0"), ("major", "v2.0.0")):
+            with self.subTest(bump=bump):
+                self.assertEqual(self.release.next_tag(releases, bump), expected)
+        with self.assertRaises(ValueError):
+            self.release.next_tag([], "patch")
+        with self.assertRaises(ValueError):
+            self.release.next_tag(releases, "invalid")
+
+    def environment(self):
+        return {
+            "GITHUB_REPOSITORY": self.release.REPOSITORY, "GITHUB_REF": "refs/heads/dev",
+            "GITHUB_REPOSITORY_ID": str(self.release.REPOSITORY_ID),
+            "GITHUB_ACTOR": "maintainer", "GITHUB_TRIGGERING_ACTOR": "maintainer",
+            "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_SHA": "a" * 40,
+            "GITHUB_RUN_ATTEMPT": "1", "RELEASE_BUMP": "patch",
+        }
+
+    def test_only_manual_dev_dispatches_reach_the_api(self):
+        for key, value in (("GITHUB_REPOSITORY", "other/repo"), ("GITHUB_REF", "refs/heads/feature"),
+                           ("GITHUB_REPOSITORY_ID", "999"),
+                           ("GITHUB_EVENT_NAME", "push"),
+                           ("GITHUB_SHA", "dev"), ("GITHUB_RUN_ATTEMPT", "2")):
+            with self.subTest(key=key), patch.object(self.release, "api") as api:
+                environment = self.environment()
+                environment[key] = value
+                with self.assertRaises(ValueError):
+                    self.release.publish(environment)
+                api.assert_not_called()
+
+    def test_only_admin_and_maintain_roles_are_authorized(self):
+        repository = {"id": self.release.REPOSITORY_ID, "fork": False}
+        for role, permission in (("admin", "admin"), ("maintain", "write")):
+            with self.subTest(role=role), patch.object(
+                self.release, "api", side_effect=[repository, {"role_name": role, "permission": permission}],
+            ) as api:
+                self.release.authorize(self.environment())
+                self.assertEqual(api.call_count, 2)
+        for result in ({"role_name": "write", "permission": "write"}, {"role_name": "triage"},
+                       {"role_name": "read"}, {"role_name": "custom"}, {"permission": "admin"}, {}):
+            with self.subTest(result=result), patch.object(
+                self.release, "api", side_effect=[repository, result],
+            ):
+                with self.assertRaisesRegex(ValueError, "admin or maintain"):
+                    self.release.authorize(self.environment())
+
+    def test_forks_and_each_actor_are_checked_fail_closed(self):
+        for repository in ({"id": self.release.REPOSITORY_ID, "fork": True},
+                           {"id": 999, "fork": False}):
+            with self.subTest(repository=repository), patch.object(
+                self.release, "api", return_value=repository,
+            ) as api:
+                with self.assertRaisesRegex(ValueError, "disabled in forks"):
+                    self.release.authorize(self.environment())
+                self.assertEqual(api.call_count, 1)
+        responses = [{"id": self.release.REPOSITORY_ID, "fork": False},
+                     {"role_name": "maintain"}, {"role_name": "write"}]
+        for key in ("GITHUB_ACTOR", "GITHUB_TRIGGERING_ACTOR"):
+            environment = {**self.environment(), key: "other"}
+            with self.subTest(key=key), patch.object(self.release, "api", side_effect=responses) as api:
+                with self.assertRaisesRegex(ValueError, "other must have"):
+                    self.release.publish(environment)
+                self.assertTrue(all(len(call.args) == 1 for call in api.call_args_list))
+        with patch.object(self.release, "api", side_effect=RuntimeError("Permission lookup denied")):
+            with self.assertRaisesRegex(RuntimeError, "Permission lookup denied"):
+                self.release.publish(self.environment())
+
+    def test_publication_rechecks_roles_after_read_only_authorization(self):
+        repository = {"id": self.release.REPOSITORY_ID, "fork": False}
+        responses = [repository, {"role_name": "maintain"}, repository, {"role_name": "write"}]
+        with patch.object(self.release, "api", side_effect=responses) as api:
+            self.release.authorize(self.environment())
+            with self.assertRaisesRegex(ValueError, "admin or maintain"):
+                self.release.publish(self.environment())
+            self.assertTrue(all(len(call.args) == 1 for call in api.call_args_list))
+
+    def responses(self, **run_overrides):
+        run = {"id": 10, "head_sha": "a" * 40, "head_branch": "dev", "event": "push",
+               "status": "completed", "conclusion": "success", **run_overrides}
+        return [
+            {"id": self.release.REPOSITORY_ID, "fork": False},
+            {"role_name": "maintain", "permission": "write"},
+            {"object": {"sha": "a" * 40}},
+            [{"workflow_runs": [run]}],
+            [[self.stable("v0.1.2")]],
+            [],
+            {"object": {"sha": "a" * 40}},
+            {"ref": "refs/tags/v0.1.3", "object": {"type": "commit", "sha": "a" * 40}},
+            {"id": 13},
+            {"object": {"type": "commit", "sha": "a" * 40}},
+            {"html_url": "https://github.com/microsoft/neuro-formal-verification/releases/tag/v0.1.3"},
+            {"object": {"type": "commit", "sha": "a" * 40}},
+        ]
+
+    def test_release_uses_frozen_sha_and_verifies_published_tag(self):
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.object(self.release, "api", side_effect=self.responses()) as api:
+            environment = {**self.environment(), "GITHUB_STEP_SUMMARY": str(Path(temporary) / "summary")}
+            self.release.publish(environment)
+            self.assertEqual(api.call_args_list[7].args[1],
+                             {"ref": "refs/tags/v0.1.3", "sha": "a" * 40})
+            payload = api.call_args_list[8].args[1]
+            self.assertEqual(payload["tag_name"], "v0.1.3")
+            self.assertEqual(payload["target_commitish"], "a" * 40)
+            self.assertTrue(payload["generate_release_notes"])
+            self.assertTrue(payload["draft"])
+            self.assertEqual(api.call_args_list[10].args[1], {"draft": False, "make_latest": "true"})
+            self.assertEqual(api.call_args_list[10].kwargs, {"method": "PATCH"})
+            self.assertIn("v0.1.3", Path(environment["GITHUB_STEP_SUMMARY"]).read_text())
+
+    def test_no_publication_without_successful_matching_ci_or_with_conflicting_tag(self):
+        cases = []
+        for overrides in ({"conclusion": "failure"}, {"status": "in_progress", "conclusion": None},
+                          {"head_sha": "b" * 40}):
+            cases.append(self.responses(**overrides))
+        missing = self.responses()
+        missing[3] = [{"workflow_runs": []}]
+        cases.append(missing)
+        rerun = self.responses()
+        rerun[3][0]["workflow_runs"].append({
+            **rerun[3][0]["workflow_runs"][0], "id": 11, "conclusion": "failure",
+        })
+        cases.append(rerun)
+        collision = self.responses()
+        collision[5] = [{"ref": "refs/tags/v0.1.3"}]
+        cases.append(collision)
+        for index in (2, 6):
+            changed = self.responses()
+            changed[index] = {"object": {"sha": "b" * 40}}
+            cases.append(changed)
+        for index, responses in enumerate(cases):
+            with self.subTest(case=index), patch.object(self.release, "api", side_effect=responses) as api:
+                with self.assertRaises(ValueError):
+                    self.release.publish(self.environment())
+                self.assertTrue(all(len(call.args) == 1 for call in api.call_args_list))
+
+    def test_competing_tag_creation_fails_without_creating_a_release(self):
+        responses = self.responses()[:7] + [RuntimeError("Reference already exists")]
+        with patch.object(self.release, "api", side_effect=responses) as api:
+            with self.assertRaisesRegex(RuntimeError, "Reference already exists"):
+                self.release.publish(self.environment())
+            self.assertEqual(api.call_count, 8)
+            self.assertEqual(sum(len(call.args) == 2 for call in api.call_args_list), 1)
+
+    def test_draft_tag_mismatch_never_promotes_the_release(self):
+        responses = self.responses()
+        responses[9]["object"]["sha"] = "b" * 40
+        with patch.object(self.release, "api", side_effect=responses) as api:
+            with self.assertRaisesRegex(ValueError, "does not resolve"):
+                self.release.publish(self.environment())
+            self.assertEqual(api.call_count, 10)
+            self.assertFalse(any(call.kwargs.get("method") == "PATCH" for call in api.call_args_list))
+
+    def test_published_tag_mismatch_fails_without_retrying_or_moving_it(self):
+        responses = self.responses()
+        responses[-1]["object"]["sha"] = "b" * 40
+        with patch.object(self.release, "api", side_effect=responses) as api:
+            with self.assertRaisesRegex(ValueError, "does not resolve"):
+                self.release.publish(self.environment())
+            self.assertEqual(sum(call.kwargs.get("method") == "PATCH" for call in api.call_args_list), 1)
 
 
 if __name__ == "__main__":

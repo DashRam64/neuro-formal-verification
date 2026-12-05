@@ -410,7 +410,9 @@ Not every refutation includes a model-checked candidate fix.
 ## Maintainer and benchmark documentation
 
 For runtime development and low-level CLI commands, see the
-[maintainer guide](MAINTAINER.md). Local benchmark setup and explicitly approved
+[maintainer guide](MAINTAINER.md); release maintainers can
+[dispatch a patch, minor or major release](MAINTAINER.md#publish-a-release).
+Local benchmark setup and explicitly approved
 `--concurrency 1..8` runs are documented under
 [local nfv-micro-bench](MAINTAINER.md#local-nfv-micro-bench); they are separate
 from reviewing a PR.
