@@ -1,0 +1,242 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+name: Publish NFV container
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published stable NFV release (vMAJOR.MINOR.PATCH)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nfv-container-publication
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'microsoft/neuro-formal-verification' &&
+      github.repository_id == '1361070317' &&
+      github.event.repository.fork == false &&
+      github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.check.outputs.sha }}
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - name: Authorize actors and resolve the stable release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: &check-release |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from urllib.parse import quote
+
+          def api(path):
+              result = subprocess.run(["gh", "api", path], text=True, capture_output=True,
+                                      check=True, timeout=120)
+              return json.loads(result.stdout)
+
+          def check(environment):
+              repo = "microsoft/neuro-formal-verification"
+              if (environment["GITHUB_REPOSITORY"] != repo
+                      or environment["GITHUB_REPOSITORY_ID"] != "1361070317"
+                      or environment["GITHUB_REF"] != "refs/heads/dev"
+                      or environment["GITHUB_EVENT_NAME"] != "workflow_dispatch"):
+                  raise ValueError("Container publication requires an upstream manual dev dispatch")
+              if environment["GITHUB_RUN_ATTEMPT"] != "1":
+                  raise ValueError("Reruns are disabled; reconcile existing images before a new dispatch")
+              tag = environment["RELEASE_TAG"]
+              if not re.fullmatch(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", tag):
+                  raise ValueError("Choose a published stable vMAJOR.MINOR.PATCH release")
+              prefix = f"repos/{repo}"
+              metadata = api(prefix)
+              if metadata["id"] != 1361070317 or metadata["fork"] is not False:
+                  raise ValueError("Container publication is disabled in forks or replacement repositories")
+              for actor in sorted({environment["GITHUB_ACTOR"], environment["GITHUB_TRIGGERING_ACTOR"]}):
+                  if not actor:
+                      raise ValueError("Missing actor identity")
+                  role = api(f"{prefix}/collaborators/{quote(actor, safe='')}/permission")
+                  if role.get("role_name") not in ("admin", "maintain"):
+                      raise ValueError(f"{actor} must have the admin or maintain role")
+              release = api(f"{prefix}/releases/tags/{tag}")
+              if release["draft"] or release["prerelease"] or release["tag_name"] != tag:
+                  raise ValueError("Release must be published and stable")
+              resolved = api(f"{prefix}/git/ref/tags/{tag}")["object"]
+              for _ in range(16):
+                  if resolved["type"] != "tag":
+                      break
+                  resolved = api(f"{prefix}/git/tags/{resolved['sha']}")["object"]
+              sha = resolved["sha"]
+              if resolved["type"] != "commit" or not re.fullmatch(r"[0-9a-f]{40}", sha):
+                  raise ValueError("Release tag must resolve to a full commit SHA")
+              if environment.get("EXPECTED_SHA", sha) != sha:
+                  raise ValueError("Release tag changed after authorization")
+              comparison = api(f"{prefix}/compare/{sha}...dev")
+              if comparison["status"] not in ("ahead", "identical"):
+                  raise ValueError("Release snapshot must belong to dev history")
+              runs = api(f"{prefix}/actions/workflows/ci.yml/runs?branch=dev&event=push&head_sha={sha}&per_page=100")
+              matching = [run for run in runs["workflow_runs"]
+                          if run["head_sha"] == sha and run["head_branch"] == "dev" and run["event"] == "push"]
+              latest = max(matching, key=lambda run: run["id"]) if matching else None
+              if not latest or latest["status"] != "completed" or latest["conclusion"] != "success":
+                  raise ValueError("Latest push CI for the release SHA must have succeeded")
+              return sha, tag
+
+          if __name__ == "__main__":
+              sha, tag = check(os.environ)
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                  output.write(f"sha={sha}\ntag={tag}\n")
+          PY
+
+  build:
+    needs: authorize
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.authorize.outputs.sha }}
+          persist-credentials: false
+      - name: Build released runtime without publishing credentials
+        env:
+          RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          RELEASE_TAG: ${{ needs.authorize.outputs.tag }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          docker build --platform linux/amd64 --pull \
+            --label "org.opencontainers.image.source=https://github.com/microsoft/neuro-formal-verification" \
+            --label "org.opencontainers.image.revision=$RELEASE_SHA" \
+            --label "org.opencontainers.image.version=$RELEASE_TAG" \
+            --label "org.opencontainers.image.licenses=MIT" \
+            -t nfv-release:test .
+      - name: Smoke-test both verifiers offline without inference
+        run: |
+          set -euo pipefail
+          docker run --rm --network none nfv-release:test local start --help
+          docker run --rm --network none --entrypoint python nfv-release:test -c '
+          import os, pathlib, subprocess, tempfile
+          from nfv_workflow.local import preflight
+          from copilot import CopilotClient
+          preflight("dafny")
+          preflight("lean")
+          with tempfile.TemporaryDirectory() as directory:
+              path = pathlib.Path(directory)
+              dafny = path / "smoke.dfy"
+              dafny.write_text("method Main() { assert 2 + 2 == 4; }\n")
+              lean = path / "smoke.lean"
+              lean.write_text("import Std\nexample : (2 : Nat) + 2 = 4 := by decide\n")
+              subprocess.run([os.environ["NFV_DAFNY_PATH"], "verify", str(dafny)], check=True, timeout=120)
+              subprocess.run([os.environ["NFV_LEAN_PATH"], str(lean)], check=True, timeout=120)
+          '
+      - name: Save tested image
+        run: docker save nfv-release:test -o "$RUNNER_TEMP/nfv-image.tar"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nfv-tested-image
+          path: ${{ runner.temp }}/nfv-image.tar
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: [authorize, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    steps:
+      - name: Recheck roles, release and CI before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.authorize.outputs.tag }}
+          EXPECTED_SHA: ${{ needs.authorize.outputs.sha }}
+        run: *check-release
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: nfv-tested-image
+          path: ${{ runner.temp }}/nfv-image
+      - name: Load image and verify source binding
+        env:
+          RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          RELEASE_TAG: ${{ needs.authorize.outputs.tag }}
+        run: |
+          set -euo pipefail
+          docker load -i "$RUNNER_TEMP/nfv-image/nfv-image.tar"
+          test "$(docker image inspect nfv-release:test --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = "$RELEASE_SHA"
+          test "$(docker image inspect nfv-release:test --format '{{index .Config.Labels "org.opencontainers.image.version"}}')" = "$RELEASE_TAG"
+      - name: Publish version and SHA tags and record digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
+          RELEASE_TAG: ${{ needs.authorize.outputs.tag }}
+          DOCKER_CONFIG: ${{ runner.temp }}/nfv-docker-auth
+        run: |
+          set -euo pipefail
+          trap 'docker logout ghcr.io >/dev/null 2>&1' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          image = "microsoft/neuro-formal-verification/nfv-local"
+          credentials = base64.b64encode(f"{os.environ['GITHUB_ACTOR']}:{os.environ['GH_TOKEN']}".encode()).decode()
+          request = urllib.request.Request(
+              f"https://ghcr.io/token?service=ghcr.io&scope=repository:{image}:pull",
+              headers={"Authorization": f"Basic {credentials}"},
+          )
+          with urllib.request.urlopen(request, timeout=60) as response:
+              token = json.load(response)["token"]
+          for tag in (os.environ["RELEASE_TAG"], "sha-" + os.environ["RELEASE_SHA"]):
+              request = urllib.request.Request(
+                  f"https://ghcr.io/v2/{image}/manifests/{tag}", method="HEAD",
+                  headers={"Authorization": f"Bearer {token}",
+                           "Accept": "application/vnd.docker.distribution.manifest.v2+json"},
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=60):
+                      raise SystemExit(f"{tag} already exists; reconcile manually instead of overwriting")
+              except urllib.error.HTTPError as error:
+                  if error.code != 404:
+                      raise
+          PY
+          image=ghcr.io/microsoft/neuro-formal-verification/nfv-local
+          docker tag nfv-release:test "$image:$RELEASE_TAG"
+          docker tag nfv-release:test "$image:sha-$RELEASE_SHA"
+          docker push "$image:$RELEASE_TAG"
+          docker push "$image:sha-$RELEASE_SHA"
+          reference="$(docker image inspect nfv-release:test --format '{{index .RepoDigests 0}}')"
+          test "${reference%%@*}" = "$image"
+          [[ "$reference" =~ @sha256:[0-9a-f]{64}$ ]]
+          printf 'Release: `%s`\n\nSource SHA: `%s`\n\nPull and use this immutable image:\n\n```text\ndocker pull %s\n```\n' \
+            "$RELEASE_TAG" "$RELEASE_SHA" "$reference" >> "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' "$reference" > "$RUNNER_TEMP/nfv-image-reference.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nfv-image-reference
+          path: ${{ runner.temp }}/nfv-image-reference.txt
+          if-no-files-found: error

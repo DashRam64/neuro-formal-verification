@@ -107,6 +107,41 @@ Replace `patch` with `minor` or `major` as needed. The run summary links the
 published release and records its full source SHA. This workflow does not run
 inference.
 
+## Publish a container
+
+After publishing a stable GitHub release, manually run **Publish NFV container**
+(`publish-container.yml`) on **dev**, supplying its `vMAJOR.MINOR.PATCH` tag.
+Release publication uses `GITHUB_TOKEN`, which does not automatically trigger
+another release-event workflow; container publication is a separate dispatch:
+
+```text
+gh workflow run publish-container.yml --repo microsoft/neuro-formal-verification --ref dev -f release_tag=v0.2.0
+```
+
+Replace the example tag with the actual published release. Both original and
+triggering actors must have admin/maintain roles. Forks, drafts, prereleases,
+unrecognized roles and reruns are rejected. The tag is resolved to an immutable
+SHA in `dev` history with successful push CI, then checked again before pushing.
+
+An isolated read-only job builds the Linux amd64 image from that released
+snapshot and smoke-tests Dafny, Lean and CLI help without network access or
+inference credentials. A separate job loads the tested artifact and publishes
+to `ghcr.io/microsoft/neuro-formal-verification/nfv-local`, using the job-scoped
+token with `packages: write`. No PAT or inference token is needed. Version and
+full `sha-<commit>` tags are published; no `latest` tag is maintained. Existing
+tags are refused. Failures may leave a partial publication; inspect and
+reconcile it manually rather than rerunning or overwriting images.
+
+The run summary and `nfv-image-reference` artifact record the pullable digest,
+with the release version and full source SHA in the summary. Clients must pin
+that digest and use a matching launcher/skill revision. Digest and source labels
+are provenance, not independent proof of source/image equivalence. Registry
+tags can be changed by other package writers; restrict package write access.
+An administrator may need to allow Actions package creation, grant this
+repository access to an existing package, and set the package visibility to
+**Public** after its first publication. Until then anonymous pulls will fail.
+No package permissions or organization policies are changed by this workflow.
+
 ## Installer and workflow maintenance
 
 The Linux-first [installer](install.py) needs Python 3.10+, Git and authenticated

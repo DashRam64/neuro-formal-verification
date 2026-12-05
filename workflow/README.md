@@ -151,6 +151,24 @@ user-maintained NFV checkout or prebuilt registry image is assumed. They do
 not run inference. Keep the SHA-pinned launcher, skill, guide and image together
 when upgrading.
 
+**Use a published image instead of building.** If the selected stable release
+has a successful **Publish NFV container** run, use the exact GHCR digest from
+that run's summary or `nfv-image-reference` artifact. The recorded source SHA
+must match the launcher, skill and guide. Publication instructions are in the
+[maintainer guide](MAINTAINER.md#publish-a-container).
+
+```bash
+NFV_IMAGE=ghcr.io/microsoft/neuro-formal-verification/nfv-local@sha256:APPROVED_IMAGE_DIGEST
+docker pull "$NFV_IMAGE"
+docker run --rm --network none "$NFV_IMAGE" local start --help
+```
+
+Skip `docker build` and use `--image "$NFV_IMAGE"` in place of
+`--image "nfv-local:$NFV_SHA"` below. Tell the setup/review agent to use this
+digest rather than build an image. Do not use `latest` or assume every release
+has an image. Publication currently supports Linux amd64 (including WSL2);
+registry visibility must be public for anonymous pulls.
+
 ### Review a PR from your coding agent
 
 Restart Copilot so it discovers the skill. Before launching the new session,
